@@ -58,6 +58,10 @@ The project also has Desktop and iOS targets. You can run Desktop with `./gradle
 | Restore the draft | [Domain.kt](composeApp/src/commonMain/kotlin/kz/kush/Domain.kt) loads the saved draft when `WorkoutLog` is created. [App.kt](composeApp/src/commonMain/kotlin/kz/kush/App.kt) uses it to reopen the active workout. |
 | Save and display the completed workout | [Domain.kt](composeApp/src/commonMain/kotlin/kz/kush/Domain.kt) completes the draft through `WorkoutLog.finishDraft`. [MainActivity.kt](composeApp/src/androidMain/kotlin/kz/kush/MainActivity.kt) writes the history entry and clears the draft together. [App.kt](composeApp/src/commonMain/kotlin/kz/kush/App.kt) refreshes **History**. |
 
+## License
+
+Kush's original source code is available under the [MIT License](LICENSE). The bundled exercise videos, thumbnails, fonts, and third-party tooling are subject to their own terms.
+
 ## Credits and release notes
 
 Exercise technique videos are provided by Your Move and credited next to the player and previews. Android bundles 13 videos for offline playback inside the app. The media catalog pins the original sources to commit `81c4c84c66ddbcf96731e74b14c55c267ab04cc3`. [Media catalog](composeApp/src/commonMain/kotlin/kz/kush/ExerciseMediaCatalog.kt) · [Your Move Exercise API](https://ymove.app/exercise-api) · [Video license](https://ymove.app/free-exercise-videos#license)
