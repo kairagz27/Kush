@@ -88,9 +88,7 @@ final class WorkoutFlowTests: XCTestCase {
         visible("Finish", in: app).doubleTap()
         tap("History", in: app)
         _ = visible("Workouts saved: 3", in: app)
-        _ = visible("24 × 6", in: app)
-        _ = visible("24 × 9", in: app)
-        _ = visible("16 × 10", in: app)
+        _ = visible("24 × 6 · 24 × 9 · 16 × 10", in: app)
     }
 
     @MainActor
