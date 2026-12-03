@@ -19,6 +19,7 @@ internal fun ShazmCard(
     lang: Language, enabled: Boolean?, day: CheckIn?, feedbackAvailable: Boolean,
     onOpen: () -> Unit, onFeedback: (WorkoutFeeling) -> Unit,
     animationVisible: Boolean = true, progressionWaitingToday: Boolean = false,
+    hasSavedProgression: Boolean = false,
 ) {
     val readiness = day?.answers?.readiness
     Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceVariant,
@@ -47,7 +48,7 @@ internal fun ShazmCard(
             TextButton(onClick = onOpen, modifier = Modifier.testTag("shazm-home-open")) {
                 Text(when {
                     enabled == null -> lang.t("Қосу", "Включить", "Enable")
-                    readiness != null || progressionWaitingToday ->
+                    readiness != null || hasSavedProgression ->
                         lang.t("Бүгінгі кеңес", "Совет на сегодня", "Today's advice")
                     else -> lang.t("Жауап беру", "Ответить", "Check in")
                 })
@@ -263,11 +264,6 @@ internal fun ShazmPlannedAdviceSheet(
                     Text(lang.t("Прогрессияны қосу", "Добавить прогрессию", "Add progression"))
                 }
             }
-            if (readiness == null && (confirmed == null || workout.date == today)) {
-                Button(onClick = checkIn, modifier = Modifier.fillMaxWidth().testTag("shazm-refresh-check-in")) {
-                    Text(lang.t("Бүгінгі сұрақтарға жауап беру", "Пройти сегодняшний опрос", "Check in today"))
-                }
-            }
             if (confirmed != null) {
                 OutlinedButton(onClick = openPlan, modifier = Modifier.fillMaxWidth().testTag("shazm-view-in-plan")) {
                     Text(lang.t("Жоспардан көру", "Посмотреть в плане", "View in plan"))
@@ -281,6 +277,11 @@ internal fun ShazmPlannedAdviceSheet(
             )
             OutlinedButton(onClick = openSavedPlan, modifier = Modifier.fillMaxWidth().testTag("shazm-view-in-plan")) {
                 Text(lang.t("Жоспардан көру", "Посмотреть в плане", "View in plan"))
+            }
+        }
+        if (readiness == null) {
+            Button(onClick = checkIn, modifier = Modifier.fillMaxWidth().testTag("shazm-refresh-check-in")) {
+                Text(lang.t("Бүгінгі сұрақтарға жауап беру", "Пройти сегодняшний опрос", "Check in today"))
             }
         }
         if (saveFailed) WorkoutSaveError(lang)

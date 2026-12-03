@@ -463,7 +463,7 @@ fun App(
     }
     val progressionWaitingToday = validProgression?.date == trainingDay && shazmDay?.answers == null
     val canAskShazm = shazm.enabled == true && shazmDay == null && shazmPromptedDay != trainingDay &&
-        !progressionWaitingToday &&
+        pendingProgression == null &&
         screen == Screen.TRAIN && session == null && workoutToday == null && profileMode == null &&
         !profilePageOpen && !drawer.isOpen && !weeklyPlanOpen && !trainingProgramsOpen
     LaunchedEffect(trainingDay, canAskShazm) {
@@ -649,6 +649,7 @@ fun App(
                                         profileMode == null && !weeklyPlanOpen && !trainingProgramsOpen &&
                                         !backupOpen && dashboardDetail == null,
                                     progressionWaitingToday = progressionWaitingToday,
+                                    hasSavedProgression = pendingProgression != null,
                                 )
                             }
                             item("weekly-plan") { WeeklyPlanTile(lang, weeklyPlan, today, ::openWeek) }
