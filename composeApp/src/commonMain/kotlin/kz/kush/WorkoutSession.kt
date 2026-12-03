@@ -51,12 +51,15 @@ internal fun WorkoutSessionPage(
     activeRest: ActiveRest?, remaining: Long, stopRest: () -> Unit, startRest: (String, Int, Int) -> Unit,
     addExercise: () -> Unit, finish: () -> Unit, back: () -> Unit, saveError: Boolean,
     addedExerciseMotionId: String? = null, onAddedExerciseAnimated: (String) -> Unit = {},
+    progressionContent: @Composable (DraftExercise, (DraftExercise) -> Unit) -> Unit = { _, _ -> },
 ) {
     val completed = draft.completedSets
     var restExerciseId by remember { mutableStateOf<String?>(null) }
     var setMenu by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var exerciseMenuId by remember { mutableStateOf<String?>(null) }
     var confirmExerciseId by remember { mutableStateOf<String?>(null) }
+    var supersetExerciseId by remember { mutableStateOf<String?>(null) }
+    var plateTarget by remember { mutableStateOf<String?>(null) }
     val scheme = MaterialTheme.colorScheme
     val sessionList = rememberLazyListState()
     LaunchedEffect(addedExerciseMotionId) {
@@ -100,9 +103,11 @@ internal fun WorkoutSessionPage(
                     WorkoutCard {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             WorkoutMetric(lang.t("Көлемі", "Объём", "Volume"),
-                                "${displayWeight(completed.sumOf { it.weightKg * it.reps })} ${lang.t("кг", "кг", "kg")}", Modifier.weight(1f))
+                                "${displayWeight(completed.sumOf { it.trainingVolumeKg })} ${lang.t("кг", "кг", "kg")}", Modifier.weight(1f))
                             WorkoutMetric(lang.t("Тәсілдер", "Подходы", "Sets"), completed.size.toString(), Modifier.weight(1f))
                         }
+                        Text(trainingVolumePolicy(lang), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        TextButton(onClick = { plateTarget = "" }) { Text(plateCalculatorTitle(lang)) }
                         if (order.size > 1) ExerciseDragHint(lang)
                         if (activeRest != null && remaining > 0L) {
                             HorizontalDivider(color = scheme.outline)
@@ -120,7 +125,7 @@ internal fun WorkoutSessionPage(
                 }
                 items(draft.exercises, key = { it.exercise.id }) { movement ->
                     val exerciseId = movement.exercise.id
-                    fun update(next: DraftExercise): Boolean = onChange(draft.update(next))
+                    fun update(next: DraftExercise): Boolean = changeDraft(currentDraft.update(next))
                     val added = addedExerciseMotionId == exerciseId
                     val transition = remember(exerciseId) { MutableTransitionState(!added).apply { targetState = true } }
                     LaunchedEffect(added, transition.isIdle, transition.currentState) {
@@ -135,18 +140,26 @@ internal fun WorkoutSessionPage(
                         WorkoutExerciseCard(
                             lang, movement, reorderable = order.size > 1, onChange = { update(it) },
                             onToggle = { row ->
-                                if (row.checked) {
-                                    val saved = update(movement.update(row.copy(checked = false)))
-                                    if (saved && activeRest?.exerciseId == exerciseId && activeRest.rowKey == row.key) stopRest()
-                                } else if (row.validLift(exerciseId) != null) {
-                                    val saved = update(movement.update(row.copy(checked = true)))
-                                    if (saved && movement.restSeconds > 0) startRest(exerciseId, row.key, movement.restSeconds)
+                                val before = currentDraft
+                                val current = before.exercises.firstOrNull { it.exercise.id == exerciseId }
+                                val live = current?.rows?.firstOrNull { it.key == row.key }
+                                if (current != null && live != null && (live.checked || live.validLift(exerciseId) != null)) {
+                                    val next = before.update(current.update(live.copy(checked = !live.checked)))
+                                    if (changeDraft(next)) {
+                                        if (live.checked) {
+                                            if (activeRest != null && before.setSharesRestRound(exerciseId, live.key, activeRest)) stopRest()
+                                        } else {
+                                            val seconds = next.restAfterSet(exerciseId, live.key)
+                                            if (seconds > 0) startRest(exerciseId, live.key, seconds)
+                                        }
+                                    }
                                 }
                             },
                             activeRest = activeRest?.takeIf { it.exerciseId == exerciseId }?.let { remaining } ?: 0,
                             restSettings = { restExerciseId = exerciseId },
                             exerciseActions = { exerciseMenuId = exerciseId },
                             setActions = { setMenu = exerciseId to it },
+                            progressionContent = progressionContent,
                         )
                     }
                 }
@@ -162,6 +175,11 @@ internal fun WorkoutSessionPage(
         draft.exercises.firstOrNull { it.exercise.id == id }?.let { movement ->
             KushSheet(lang.t("Тәсілдер арасындағы демалыс", "Отдых между подходами", "Rest between sets"), { restExerciseId = null }) {
                 Text(movement.exercise.name(lang), color = scheme.onSurfaceVariant)
+                if (movement.supersetGroup != null) Text(lang.t(
+                    "Айналым аяқталғанда тізімдегі соңғы қатысқан жаттығудың таймері қолданылады.",
+                    "После круга используется таймер последнего в списке упражнения, которое вошло в этот круг.",
+                    "After a round, the timer uses the setting of the last listed exercise in that round.",
+                ), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 listOf(0, 30, 60, 90, 120, 180).forEach { seconds ->
                     val label = if (seconds == 0) lang.t("Өшірулі", "Выключен", "Off") else "$seconds ${lang.t("сек", "сек", "sec")}"
                     TextButton(onClick = {
@@ -176,13 +194,20 @@ internal fun WorkoutSessionPage(
         }
     }
     setMenu?.let { (id, key) ->
-        draft.exercises.firstOrNull { it.exercise.id == id }?.let { movement ->
+        draft.exercises.firstOrNull { it.exercise.id == id }?.let movement@ { movement ->
+            val row = movement.rows.firstOrNull { it.key == key } ?: return@movement
             KushSheet(lang.t("Тәсіл", "Подход", "Set"), { setMenu = null }) {
+                WorkoutSetDetails(lang, row) { changed ->
+                    if (onChange(draft.update(movement.update(changed)))) {
+                        if (changed.type != row.type && activeRest != null && draft.setSharesRestRound(id, key, activeRest)) stopRest()
+                        setMenu = null
+                    }
+                }
                 TextButton(onClick = { onChange(draft.update(movement.add(afterKey = key))); setMenu = null },
                     modifier = Modifier.fillMaxWidth()) { Text(lang.t("Тәсілді көшіру", "Дублировать подход", "Duplicate set")) }
                 TextButton(onClick = {
                     val saved = onChange(draft.update(movement.remove(key)))
-                    if (saved && activeRest?.exerciseId == id && activeRest.rowKey == key) stopRest()
+                    if (saved && activeRest != null && draft.setSharesRestRound(id, key, activeRest)) stopRest()
                     setMenu = null
                 }, modifier = Modifier.fillMaxWidth()) { Text(lang.t("Тәсілді жою", "Удалить подход", "Remove set"), color = scheme.error) }
             }
@@ -194,12 +219,35 @@ internal fun WorkoutSessionPage(
                 TextButton(onClick = { exerciseMenuId = null; restExerciseId = id }, modifier = Modifier.fillMaxWidth()) {
                     Text(lang.t("Демалысты баптау", "Настроить отдых", "Configure rest"))
                 }
+                if (draft.exercises.size > 1 || movement.supersetGroup != null) {
+                    TextButton(onClick = { exerciseMenuId = null; supersetExerciseId = id }, modifier = Modifier.fillMaxWidth()) {
+                        Text(lang.t("Суперсетті баптау", "Настроить суперсет", "Configure superset"))
+                    }
+                }
+                if (movement.exercise.equipment == Equipment.BARBELL) {
+                    TextButton(onClick = {
+                        exerciseMenuId = null
+                        plateTarget = movement.rows.firstNotNullOfOrNull { row -> row.weight.takeIf { parsePlateWeight(it) != null } }.orEmpty()
+                    }, modifier = Modifier.fillMaxWidth()) { Text(plateCalculatorTitle(lang)) }
+                }
                 TextButton(onClick = { exerciseMenuId = null; confirmExerciseId = id }, modifier = Modifier.fillMaxWidth()) {
                     Text(lang.t("Жаттығуды алып тастау", "Убрать упражнение", "Remove exercise"), color = scheme.error)
                 }
             }
         }
     }
+    supersetExerciseId?.let { id ->
+        val movement = draft.exercises.firstOrNull { it.exercise.id == id } ?: return@let
+        val groups = draft.exercises.mapNotNull { other -> other.supersetGroup?.let { it to other.exercise.name(lang) } }
+            .groupBy({ it.first }, { it.second })
+        SupersetPickerSheet(lang, movement.supersetGroup, groups, { supersetExerciseId = null }) { group ->
+            if (onChange(draft.update(movement.assignSuperset(group)))) {
+                if (group != movement.supersetGroup && activeRest != null) stopRest()
+                supersetExerciseId = null
+            }
+        }
+    }
+    plateTarget?.let { PlateCalculatorSheet(lang, it, dismiss = { plateTarget = null }) }
     confirmExerciseId?.let { id ->
         KushSheet(lang.t("Жаттығуды алып тастау?", "Убрать упражнение?", "Remove this exercise?"), { confirmExerciseId = null }) {
             Text(lang.t("Осы жаттығудың тәсілдері ағымдағы жазбадан өшеді.", "Все подходы этого упражнения будут удалены из текущей тренировки.", "Its sets will be removed from this workout."))
@@ -235,6 +283,7 @@ private fun WorkoutCard(content: @Composable ColumnScope.() -> Unit) {
 private fun WorkoutExerciseCard(
     lang: Language, movement: DraftExercise, reorderable: Boolean, onChange: (DraftExercise) -> Unit, onToggle: (DraftSet) -> Unit,
     activeRest: Long, restSettings: () -> Unit, exerciseActions: () -> Unit, setActions: (Int) -> Unit,
+    progressionContent: @Composable (DraftExercise, (DraftExercise) -> Unit) -> Unit,
 ) {
     val s = MaterialTheme.colorScheme
     WorkoutCard {
@@ -243,6 +292,7 @@ private fun WorkoutExerciseCard(
             Column(Modifier.weight(1f)) {
                 Text(movement.exercise.name(lang), fontSize = 19.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
                 Text(movement.exercise.equipment.title(lang), color = s.onSurfaceVariant, fontSize = 13.sp)
+                movement.supersetGroup?.let { Text(supersetLabel(lang, it), color = s.primary, fontSize = 13.sp) }
             }
             if (reorderable) ExerciseGrip()
             val options = lang.t("Жаттығу әрекеттері", "Действия с упражнением", "Exercise actions")
@@ -269,6 +319,7 @@ private fun WorkoutExerciseCard(
                     fontSize = 12.sp, color = s.onSurfaceVariant)
             }
         }
+        progressionContent(movement, onChange)
         Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             SetColumn(lang.t("Тәсіл", "Подх.", "Set"), Modifier.weight(.76f))
             SetColumn(lang.t("Алдыңғы", "Прошлый", "Previous"), Modifier.weight(1.55f))
@@ -288,10 +339,20 @@ private fun WorkoutExerciseCard(
                     horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val actions = lang.t("Тәсіл ${index + 1} әрекеттері", "Действия: подход ${index + 1}", "Set ${index + 1} actions")
+                    val labelDetails = listOfNotNull(row.type.title(lang), row.rir?.let { "RIR $it" }).joinToString(" · ")
                     Box(Modifier.weight(.76f).heightIn(min = 44.dp)
-                        .clickable(enabled = isLive, role = Role.Button) { setActions(row.key) }.semantics { contentDescription = actions },
-                        contentAlignment = Alignment.Center) { Text("${index + 1}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
-                    val prior = movement.previous.getOrNull(index)
+                        .clickable(enabled = isLive, role = Role.Button) { setActions(row.key) }.semantics {
+                            contentDescription = actions
+                            stateDescription = labelDetails
+                        }, contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${index + 1}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            setTypeBadge(lang, row.type)?.let { Text(it, fontSize = 10.sp, color = s.primary) }
+                            row.rir?.let { Text("RIR $it", fontSize = 8.sp, color = s.onSurfaceVariant, maxLines = 1) }
+                        }
+                    }
+                    val workingIndex = if (row.type == SetType.WORKING) movement.rows.take(index).count { it.type == SetType.WORKING } else -1
+                    val prior = movement.previous.getOrNull(workingIndex)
                     val previous = prior?.let { "${displayWeight(it.weightKg)} × ${it.reps}" } ?: "—"
                     Text(previous, Modifier.weight(1.55f), textAlign = TextAlign.Center, color = s.onSurfaceVariant,
                         fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

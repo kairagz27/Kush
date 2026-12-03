@@ -231,6 +231,8 @@ fun App(
     initialWeeklyPlan: String = "",
     onWeeklyPlanChanged: (String) -> Unit = {},
     localUtcOffsetMillis: (Long) -> Int = { 0 },
+    initialTrainingPrograms: String = "",
+    onTrainingProgramsChanged: (String) -> Unit = {},
 ) {
     var localProfile by remember { mutableStateOf(readLocalProfile(initialProfile)) }
     var customChallenges by remember { mutableStateOf(readCustomChallenges(initialChallenges)) }
@@ -261,6 +263,8 @@ fun App(
     var libraryTab by remember { mutableStateOf(LibraryKind.PROGRAM) }
     var libraryRecords by remember { mutableStateOf(readLibrary(initialLibrary)) }
     var weeklyPlan by remember { mutableStateOf(readWeeklyPlan(initialWeeklyPlan, libraryRecords)) }
+    var trainingPrograms by remember { mutableStateOf(readTrainingPrograms(initialTrainingPrograms)) }
+    var trainingProgramsOpen by remember { mutableStateOf(false) }
     var weeklyPlanOpen by remember { mutableStateOf(false) }
     var editingPlanDay by remember { mutableStateOf<PlanWeekday?>(null) }
     var weeklySaveError by remember { mutableStateOf(false) }
@@ -279,12 +283,20 @@ fun App(
     fun assignWeekday(day: PlanWeekday, ref: PlanRoutineRef?) {
         if (saveWeek(weeklyPlan.assign(day, ref))) editingPlanDay = null
     }
+    fun saveTrainingPrograms(updated: TrainingPrograms): Boolean = try {
+        onTrainingProgramsChanged(serializeTrainingPrograms(updated))
+        trainingPrograms = updated
+        true
+    } catch (_: Exception) {
+        false
+    }
     var customProgram by remember { mutableStateOf<LibraryEntry?>(null) }
     var customRoutine by remember { mutableStateOf<LibraryEntry?>(null) }
     var removingTemplateId by remember { mutableStateOf<String?>(null) }
     var presetProgram by remember { mutableStateOf<PresetProgram?>(null) }
     var presetDay by remember { mutableStateOf<PresetDay?>(null) }
     val inventory = remember(libraryRecords) { exercises + libraryRecords.mapNotNull { it.exercise() } }
+    val availableExerciseIds = remember(inventory) { inventory.map { it.id }.toSet() }
     var query by remember { mutableStateOf("") }
     var region by remember { mutableStateOf<ExerciseRegion?>(null) }
     var exerciseOrder by remember { mutableStateOf(ExerciseOrder.NAME) }
@@ -298,6 +310,7 @@ fun App(
     var addedExerciseMotionId by remember { mutableStateOf<String?>(null) }
     val hasWorkoutDraft = session?.exercises?.isNotEmpty() == true
     var history by remember(log) { mutableStateOf(log.history) }
+    val completedOccurrences = remember(history) { history.mapNotNull { it.programOccurrenceKey }.toSet() }
     var lastFinished by remember { mutableStateOf<Workout?>(null) }
     var error by remember { mutableStateOf(false) }
     fun saveSession(draft: WorkoutDraft?): Boolean = try {
@@ -313,12 +326,14 @@ fun App(
     var activeRest by remember { mutableStateOf<ActiveRest?>(null) }
     var clock by remember { mutableStateOf(now()) }
     var today by remember { mutableStateOf(now().let { localPlanDay(it, localUtcOffsetMillis(it)) }) }
+    var trainingDay by remember { mutableStateOf(now().let { localTrainingDay(it, localUtcOffsetMillis(it)) }) }
     // Recheck at local midnight and on returning to the dashboard/planner, including timezone changes.
-    LaunchedEffect(screen, weeklyPlanOpen, session != null) {
+    LaunchedEffect(screen, weeklyPlanOpen, trainingProgramsOpen, session != null) {
         while (true) {
             val instant = now()
             val offset = localUtcOffsetMillis(instant)
             today = localPlanDay(instant, offset)
+            trainingDay = localTrainingDay(instant, offset)
             val millisInDay = (instant.mod(DayMs) + offset).mod(DayMs)
             kotlinx.coroutines.delay(minOf(60_000L, DayMs - millisInDay))
         }
@@ -336,15 +351,29 @@ fun App(
         screen = Screen.TRAIN
         lastFinished = null
     }
-    fun startPlan(plan: List<PresetLift>, title: String) {
-        if (session?.exercises?.isNotEmpty() == true) return
-        val draft = scheduledWorkoutDraft(plan, title, inventory, log::lastSets) ?: return
-        if (!saveSession(draft)) return
+    fun startPlan(
+        plan: List<PresetLift>, title: String, prescribedExerciseIds: Set<String> = emptySet(), occurrenceKey: String? = null,
+    ): Boolean {
+        if (session?.exercises?.isNotEmpty() == true ||
+            (occurrenceKey != null && log.history.any { it.programOccurrenceKey == occurrenceKey })) return false
+        val draft = scheduledWorkoutDraft(plan, title, inventory, log::lastSets) ?: return false
+        val sessionDraft = if (occurrenceKey == null) draft else draft.copy(
+            exercises = draft.exercises.map { it.copy(hasProgramPrescription = it.exercise.id in prescribedExerciseIds) },
+            programOccurrenceKey = occurrenceKey,
+        )
+        if (!saveSession(sessionDraft)) return false
         addedExerciseMotionId = null
         customRoutine = null; presetDay = null; presetProgram = null; customProgram = null
         activeRest = null; lastFinished = null
         pickingForWorkout = false
         screen = Screen.TRAIN
+        return true
+    }
+    fun startProgramWorkout(workout: ProgramWorkout) {
+        if (availableExerciseIds.containsAll(workout.prescribedExerciseIds) &&
+            startPlan(workout.lifts, workout.title, workout.prescribedExerciseIds, workout.occurrenceKey)) {
+            trainingProgramsOpen = false
+        }
     }
     fun resumeWorkout() {
         detail = null
@@ -436,6 +465,11 @@ fun App(
                 when (page) {
                     Screen.TRAIN -> {
                         val draft = session
+                        val programHasPriority = trainingPrograms.active?.currentWeek(trainingDay) != null
+                        val programCard: @Composable () -> Unit = {
+                            TrainingProgramHome(lang, trainingPrograms, trainingDay, { trainingProgramsOpen = true },
+                                ::startProgramWorkout, completedOccurrences, availableExerciseIds)
+                        }
                         if (draft != null) WorkoutSessionPage(
                             lang, draft, { session != null && saveSession(it) },
                             activeRest, remaining, { activeRest = null },
@@ -459,12 +493,14 @@ fun App(
                             onAddedExerciseAnimated = { id ->
                                 if (addedExerciseMotionId == id) addedExerciseMotionId = null
                             },
+                            progressionContent = { movement, save -> WorkoutProgressionPanel(lang, movement, history, save) },
                         ) else LazyColumn(
                             modifier = Modifier.collapseTitleOnScroll(homeTitleCollapse),
                             contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
+                            if (programHasPriority) item("training-program") { programCard() }
                             item {
-                                val planned = weeklyPlan[today]?.resolve(libraryRecords, lang)
+                                val planned = if (programHasPriority) null else weeklyPlan[today]?.resolve(libraryRecords, lang)
                                 val openRoutines = {
                                     detail = null
                                     pickingForWorkout = false
@@ -476,7 +512,7 @@ fun App(
                                     when {
                                         planned != null -> today.full.text(lang) + " · " +
                                             lang.t("Апталық жоспар бойынша", "По плану на неделю", "On your weekly plan")
-                                        weeklyPlan.assignments.isNotEmpty() -> lang.t("Бүгін жоспар бойынша демалыс.",
+                                        !programHasPriority && weeklyPlan.assignments.isNotEmpty() -> lang.t("Бүгін жоспар бойынша демалыс.",
                                             "Сегодня по плану отдых.", "Today is a scheduled rest day.")
                                         else -> lang.t("Салмақ пен қайталауды жаз.", "Записывай подходы. Смотри, где прибавил.", "Log sets. See what improved.")
                                     },
@@ -495,6 +531,7 @@ fun App(
                                 }
                             }
                             item("weekly-plan") { WeeklyPlanTile(lang, weeklyPlan, today, ::openWeek) }
+                            if (!programHasPriority) item("training-program") { programCard() }
                             lastFinished?.let { w ->
                                 item { Cushion { Text(lang.t("Сақталды · ${w.sets.size} тәсіл", "Сохранено · ${w.sets.size} подходов", "Saved · ${w.sets.size} sets")) } }
                             }
@@ -510,7 +547,7 @@ fun App(
                     Screen.EXPLORE -> {
                         val item = detail
                         if (item != null) {
-                            ExercisePage(lang, item, item.id in favorites,
+                            ExercisePage(lang, item, item.id in favorites, history,
                                 backLabel = lang.t("‹ Шолу", "‹ Обзор", "‹ Explore"),
                                 back = { detail = null }, toggle = { toggleFavorite(item.id) }) { choose(item) }
                         } else {
@@ -537,7 +574,7 @@ fun App(
                     Screen.LIBRARY -> {
                         val item = detail
                         if (item != null) {
-                            ExercisePage(lang, item, item.id in favorites,
+                            ExercisePage(lang, item, item.id in favorites, history,
                                 backLabel = lang.t("‹ Жаттығулар", "‹ Упражнения", "‹ Exercises"),
                                 back = { detail = null }, toggle = { toggleFavorite(item.id) }) { choose(item) }
                         } else {
@@ -580,6 +617,10 @@ fun App(
             WeeklyPlanSheet(lang, weeklyPlan, today, libraryRecords, editingPlanDay, { editingPlanDay = it },
                 dismiss = { weeklyPlanOpen = false; editingPlanDay = null }, assign = ::assignWeekday,
                 createRoutine = { editingRoutine = null; routineEditorOpen = true })
+        }
+        if (trainingProgramsOpen) {
+            TrainingProgramsSheet(lang, trainingPrograms, trainingDay, inventory, ::saveTrainingPrograms,
+                ::startProgramWorkout, { trainingProgramsOpen = false }, completedOccurrences)
         }
         if (showCreateMenu) KushSheet(
             title = lang.t("Кітапханаға қосу", "Добавить в библиотеку", "Add to library"),
@@ -738,7 +779,9 @@ fun App(
             ) {
                 when (which) {
                     DashboardDetail.VOLUME -> {
-                        Text(lang.t("Әр тәсіл: салмақ × қайталау. График сол күнгі жиынды көрсетеді.", "Для каждого подхода: вес × повторения. График показывает сумму за день.", "Each set: weight × reps. The chart shows daily totals."), color = Muted)
+                        Text(lang.t("Жұмыс және дроп-тәсілдер: салмақ × қайталау. Қыздыру есептелмейді.",
+                            "Рабочие подходы и дроп-сеты: вес × повторения. Разминка не входит в объём.",
+                            "Working and drop sets count as weight × reps. Warm-ups are excluded from volume."), color = Muted)
                         Text(lang.t("Жаттығулар: ${history.size}", "Сохранено тренировок: ${history.size}", "Workouts saved: ${history.size}"))
                     }
                     DashboardDetail.GOAL -> {
@@ -944,7 +987,8 @@ private fun FavoriteButton(lang: Language, saved: Boolean, toggle: () -> Unit) {
 
 @Composable
 private fun ExercisePage(
-    lang: Language, e: Exercise, saved: Boolean, backLabel: String, back: () -> Unit, toggle: () -> Unit, add: () -> Unit,
+    lang: Language, e: Exercise, saved: Boolean, history: List<Workout>, backLabel: String, back: () -> Unit,
+    toggle: () -> Unit, add: () -> Unit,
 ) {
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -955,6 +999,7 @@ private fun ExercisePage(
             PageHeading(e.name(lang), "${e.group.title(lang)} · ${e.equipment.title(lang)}")
         }
         item { StrongButton(lang.t("Жаттығуға қосу", "Добавить в тренировку", "Add to workout"), onClick = add) }
+        item { ExerciseProgressButton(lang, e, history) }
         if (exerciseVideoFor(e.id) != null) item { ExerciseTechniqueVideo(lang, e.id) }
         item { Cushion { ExerciseAnatomy(lang, e) } }
         if (e.technique(lang).isNotEmpty()) item {
@@ -997,7 +1042,7 @@ private fun HistoryPage(lang: Language, history: List<Workout>, log: WorkoutLog,
                 Text(remember(w.finishedAt, lang) { formatWorkoutDate(w.finishedAt, lang) }, color = Muted, fontSize = 13.sp)
                 w.sets.groupBy { it.exerciseId }.forEach { (id, lifts) ->
                     Text(inventory.find { it.id == id }?.name(lang) ?: id, fontWeight = FontWeight.SemiBold)
-                    Text(lifts.joinToString(" · ") { "${displayWeight(it.weightKg)} × ${it.reps}" }, color = Muted)
+                    Text(lifts.joinToString(" · ") { it.historyLabel(lang) }, color = Muted)
                     w.exerciseDetails[id]?.let { entry ->
                         if (entry.note.isNotBlank()) Text(entry.note, color = Muted)
                         if (entry.restSeconds > 0) Text(lang.t("Демалыс: ${entry.restSeconds} с", "Отдых: ${entry.restSeconds} с",

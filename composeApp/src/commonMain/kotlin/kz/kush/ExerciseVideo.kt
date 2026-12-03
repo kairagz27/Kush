@@ -119,7 +119,9 @@ internal fun ExerciseTechniqueVideo(lang: Language, exerciseId: String) {
             }
         }
         if (status == Playback.Error) {
-            Text(lang.t("Видео ашылмады.", "Не удалось воспроизвести видео.", "Could not play the video."),
+            Text(lang.t("Видео ашылмады. Байланысты тексеріңіз немесе төмендегі нұсқаулықты оқыңыз.",
+                "Видео недоступно. Проверьте подключение или прочитайте технику ниже.",
+                "Video unavailable. Check your connection or read the instructions below."),
                 modifier = Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall)
         }
         TextButton(onClick = { runCatching { uri.openUri(media.attributionUrl) } }, modifier = Modifier.padding(start = 6.dp)) {

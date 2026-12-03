@@ -1,10 +1,15 @@
 package kz.kush
 
-internal data class DraftSet(val key: Int, val weight: String, val reps: String, val checked: Boolean = false) {
+internal data class DraftSet(
+    val key: Int, val weight: String, val reps: String, val checked: Boolean = false,
+    val type: SetType = SetType.WORKING, val rir: Int? = null,
+) {
+    init { require(rir == null || rir in 0..99) }
+
     fun validLift(exerciseId: String): LiftSet? {
         val kg = weight.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..2000.0 } ?: return null
         val count = reps.trim().toIntOrNull()?.takeIf { it in 1..1000 } ?: return null
-        return LiftSet(exerciseId, kg, count)
+        return LiftSet(exerciseId, kg, count, type, rir)
     }
 }
 
@@ -16,18 +21,24 @@ internal data class DraftExercise(
     val restSeconds: Int = 0,
     val targetReps: IntRange? = null,
     val nextKey: Int = rows.size + 1,
+    val supersetGroup: Int? = null,
+    val hasProgramPrescription: Boolean = false,
 ) {
     fun update(row: DraftSet): DraftExercise = copy(rows = rows.map { if (it.key == row.key) row else it })
     fun add(afterKey: Int? = null): DraftExercise {
         val index = if (afterKey == null) rows.lastIndex else rows.indexOfFirst { it.key == afterKey }
         val origin = rows.getOrNull(index)
-        val new = DraftSet(nextKey, origin?.weight ?: "", origin?.reps ?: targetReps?.first?.toString().orEmpty())
+        val new = if (afterKey != null && origin != null) origin.copy(key = nextKey, checked = false)
+            else DraftSet(nextKey, origin?.weight ?: "", origin?.reps ?: targetReps?.first?.toString().orEmpty())
         return copy(rows = rows.toMutableList().apply { add(index + 1, new) }, nextKey = nextKey + 1)
     }
     fun remove(key: Int) = copy(rows = rows.filterNot { it.key == key })
 }
 
-internal data class WorkoutDraft(val title: String? = null, val exercises: List<DraftExercise> = emptyList()) {
+internal data class WorkoutDraft(
+    val title: String? = null, val exercises: List<DraftExercise> = emptyList(),
+    val programOccurrenceKey: String? = null,
+) {
     val completedSets: List<LiftSet> get() = exercises.flatMap { e -> e.rows.mapNotNull { row ->
         row.takeIf { it.checked }?.validLift(e.exercise.id)
     } }
@@ -65,7 +76,8 @@ internal fun draftExercise(e: Exercise, previous: List<LiftSet>, preset: PresetL
         val weight = (configured ?: past?.weightKg)?.let(::displayWeight) ?: if (e.equipment == Equipment.BODYWEIGHT) "0" else ""
         val reps = preset?.setReps?.getOrNull(index) ?: range?.first ?: past?.reps
         DraftSet(index + 1, weight, reps?.toString().orEmpty())
-    }, previous, targetReps = range)
+    }, previous, targetReps = range,
+        supersetGroup = preset?.supersetGroup, restSeconds = if (preset?.supersetGroup != null) defaultSupersetRestSeconds else 0)
 }
 
 internal fun displayWeight(kg: Double): String =

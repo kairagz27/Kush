@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
                 onProfileSetupDismissed = { prefs.edit().putBoolean("profile_seen", true).apply() },
                 initialWeeklyPlan = prefs.getString("weekly_plan_v1", null).orEmpty(),
                 onWeeklyPlanChanged = { check(prefs.edit().putString("weekly_plan_v1", it).commit()) },
+                initialTrainingPrograms = prefs.getString("training_programs_v1", null).orEmpty(),
+                onTrainingProgramsChanged = { check(prefs.edit().putString("training_programs_v1", it).commit()) },
                 localUtcOffsetMillis = { java.util.TimeZone.getDefault().getOffset(it) },
                 initialChallenges = prefs.getString("custom_challenges", null).orEmpty(),
                 onChallengesChanged = { prefs.edit().putString("custom_challenges", it).apply() },

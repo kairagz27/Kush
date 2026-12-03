@@ -14,6 +14,8 @@ fun MainViewController() = ComposeUIViewController {
     }
     val weeklyPlan = remember { IosTextStore("weekly-plan-v1.txt") }
     val initialWeek = remember { weeklyPlan.load() ?: preferences.stringForKey("kush_weekly_plan_v1") }
+    val trainingPrograms = remember { IosTextStore("training-programs-v1.txt") }
+    val initialPrograms = remember { trainingPrograms.load().orEmpty() }
     val existingPreview = log.activeDraft != null || log.history.isNotEmpty() ||
         listOf("kush_workouts", "kush_library", "kush_language", "kush_dark", "kush_favorites")
         .any { preferences.objectForKey(it) != null }
@@ -37,6 +39,8 @@ fun MainViewController() = ComposeUIViewController {
         onProfileSetupDismissed = { preferences.setBool(true, forKey = "kush_profile_seen") },
         initialWeeklyPlan = initialWeek.orEmpty(),
         onWeeklyPlanChanged = weeklyPlan::save,
+        initialTrainingPrograms = initialPrograms,
+        onTrainingProgramsChanged = trainingPrograms::save,
         localUtcOffsetMillis = { instant ->
             (NSTimeZone.localTimeZone.secondsFromGMTForDate(NSDate.dateWithTimeIntervalSince1970(instant / 1000.0)) * 1000L).toInt()
         },
