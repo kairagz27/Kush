@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
@@ -86,24 +88,24 @@ internal fun ShazmCheckInSheet(lang: Language, dismiss: () -> Unit, save: (Check
             Text(lang.t("Жаттығу алдында хал-жағдайыңды тексерейік.", "Давай сверим самочувствие перед тренировкой.",
                 "Let's check how you feel before training."))
         }
-        OutlinedTextField(hours, { hours = it.take(5) }, Modifier.fillMaxWidth(), singleLine = true,
+        OutlinedTextField(hours, { hours = it.take(5) }, Modifier.fillMaxWidth().testTag("shazm-sleep-hours"), singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             isError = hours.isNotBlank() && sleep == null,
             label = { Text(lang.t("Қанша сағат ұйықтадың?", "Сколько часов ты спал?", "How many hours did you sleep?")) })
         val spectrum = listOf(lang.t("Төмен", "Низко", "Low"), lang.t("Орташа", "Средне", "Medium"), lang.t("Жоғары", "Высоко", "High"))
-        ShazmChoices(lang.t("Ұйқың қанды ма?", "Насколько ты выспался?", "How rested do you feel?"),
+        ShazmChoices("rested", lang.t("Ұйқың қанды ма?", "Насколько ты выспался?", "How rested do you feel?"),
             listOf(lang.t("Жоқ", "Нет", "Not rested"), lang.t("Орташа", "Средне", "Somewhat"), lang.t("Иә", "Да", "Well rested")),
             rested?.ordinal) { rested = CheckInLevel.entries[it] }
-        ShazmChoices(lang.t("Күш-қуатың қалай?", "Как с энергией?", "How is your energy?"), spectrum, energy?.ordinal) {
+        ShazmChoices("energy", lang.t("Күш-қуатың қалай?", "Как с энергией?", "How is your energy?"), spectrum, energy?.ordinal) {
             energy = CheckInLevel.entries[it]
         }
-        ShazmChoices(lang.t("Бұлшықетің қаншалықты сырқырап тұр?", "Насколько сильно ноют мышцы?", "How sore are your muscles?"),
+        ShazmChoices("soreness", lang.t("Бұлшықетің қаншалықты сырқырап тұр?", "Насколько сильно ноют мышцы?", "How sore are your muscles?"),
             listOf(lang.t("Сәл", "Слабо", "Little"), lang.t("Орташа", "Средне", "Moderate"), lang.t("Қатты", "Сильно", "Very")),
             soreness?.ordinal) { soreness = CheckInLevel.entries[it] }
-        ShazmChoices(lang.t("Көңіл күйің қалай?", "Как настроение?", "How's your mood?"), spectrum, mood?.ordinal) {
+        ShazmChoices("mood", lang.t("Көңіл күйің қалай?", "Как настроение?", "How's your mood?"), spectrum, mood?.ordinal) {
             mood = CheckInLevel.entries[it]
         }
-        ShazmChoices(lang.t("Тамақ іштің бе, жаттығуға қуатың жете ме?", "Ты поел и чувствуешь, что сил хватит?",
+        ShazmChoices("meal", lang.t("Тамақ іштің бе, жаттығуға қуатың жете ме?", "Ты поел и чувствуешь, что сил хватит?",
             "Have you eaten and feel fueled for training?"),
             listOf(lang.t("Иә", "Да", "Yes"), lang.t("Әлі жоқ", "Ещё нет", "Not yet"), lang.t("Білмеймін", "Не знаю", "Not sure")),
             meal?.ordinal) { meal = MealStatus.entries[it] }
@@ -118,12 +120,17 @@ internal fun ShazmCheckInSheet(lang: Language, dismiss: () -> Unit, save: (Check
 }
 
 @Composable
-private fun ShazmChoices(question: String, options: List<String>, selected: Int?, select: (Int) -> Unit) {
+private fun ShazmChoices(questionId: String, question: String, options: List<String>, selected: Int?, select: (Int) -> Unit) {
+    val focusManager = LocalFocusManager.current
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(question, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             options.forEachIndexed { index, option ->
-                FilterChip(selected = selected == index, onClick = { select(index) },
+                FilterChip(selected = selected == index, onClick = {
+                    focusManager.clearFocus()
+                    select(index)
+                },
+                    modifier = Modifier.testTag("shazm-$questionId-$index"),
                     label = { Text(option) })
             }
         }
@@ -152,9 +159,9 @@ internal fun ShazmAdviceSheet(
         Text(if (past == null) lang.t("Жеке болжам үшін ұқсас күндердегі жаттығуларды бағала.",
             "Оцени несколько тренировок в похожие дни для личного прогноза.",
             "Rate a few workouts on similar days for a personal estimate.")
-        else lang.t("Ұқсас күндерде: ${past.total} жаттығудың ${past.normalOrBetter}-і әдеттегідей не жақсы өтті.",
-            "В похожие дни ${past.normalOrBetter} из ${past.total} тренировок прошли как обычно или лучше.",
-            "On similar days, ${past.normalOrBetter} of ${past.total} workouts felt normal or better."),
+        else lang.t("Ұқсас күндердегі ${past.total} жеке бақылауыңа сүйендім. ${past.normalOrBetter} жаттығу әдеттегідей не жақсы өтті.",
+            "По твоим наблюдениям за ${past.total} тренировками в похожие дни. ${past.normalOrBetter} прошли как обычно или лучше.",
+            "Based on your observations from ${past.total} workouts on similar days. ${past.normalOrBetter} felt normal or better."),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         if (readiness == Readiness.READY && changes.isEmpty()) {
             Text(if (draft == null) lang.t("Ұсыныстарды көру үшін жаттығуды баста.",

@@ -7,6 +7,9 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import java.io.File
 
 private const val activeWorkoutKey = "active_workout_v1"
 
@@ -14,23 +17,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("kush_workouts", Context.MODE_PRIVATE)
-        val log = WorkoutLog(object : ActiveWorkoutStorage {
-            override fun load(): String? = prefs.getString("state", null)
-            override fun save(value: String) {
-                check(prefs.edit().putString("state", value).commit()) { "Workout could not be saved" }
-            }
-            override fun loadDraft(): String? = prefs.getString(activeWorkoutKey, null)
-            override fun saveDraft(value: String?) {
-                check(prefs.edit().putString(activeWorkoutKey, value).commit()) { "Workout draft could not be saved" }
-            }
-            override fun saveCompletedDraft(history: String) {
-                check(prefs.edit().putString("state", history).remove(activeWorkoutKey).commit()) {
-                    "Workout could not be completed"
-                }
-            }
-        })
+        val trainingFile = AndroidTrainingDataFile(File(filesDir, "training-data-v1.txt"))
+        val training = TrainingDataStorage(trainingFile::read, trainingFile::replace) {
+            TrainingData(
+                history = prefs.getString("state", null),
+                draft = prefs.getString(activeWorkoutKey, null),
+                library = prefs.getString("library", "").orEmpty(),
+                weeklyPlan = prefs.getString("weekly_plan_v1", null).orEmpty(),
+                programs = prefs.getString("training_programs_v1", null).orEmpty(),
+                challenges = prefs.getString("custom_challenges", null).orEmpty(),
+            )
+        }
+        val log = WorkoutLog(training)
         val initialDark = prefs.getBoolean("dark", true)
-        val existingPreview = listOf("state", "library", "language", "dark", "favorites", activeWorkoutKey).any(prefs::contains)
+        val existingPreview = training.current.hasContent() || listOf("state", "library", "language", "dark", "favorites", activeWorkoutKey).any(prefs::contains)
         val showProfileSetup = !existingPreview && !prefs.getBoolean("profile_seen", false)
         fun bars(dark: Boolean) {
             val insets = WindowInsetsControllerCompat(window, window.decorView)
@@ -43,9 +43,10 @@ class MainActivity : ComponentActivity() {
         window.decorView.setBackgroundColor(Color.BLACK)
         bars(initialDark)
         setContent {
-            App(log, System::currentTimeMillis, initialDark,
-                initialLibrary = prefs.getString("library", "").orEmpty(),
-                onLibraryChanged = { prefs.edit().putString("library", it).apply() },
+            val backup = remember { BackupPlatform(training) { rememberAndroidBackupPicker(it) } }
+            CompositionLocalProvider(LocalBackupPlatform provides backup) { App(log, System::currentTimeMillis, initialDark,
+                initialLibrary = training.current.library,
+                onLibraryChanged = training::saveLibrary,
                 initialLanguage = Language.entries.firstOrNull { it.name == prefs.getString("language", null) } ?: Language.RU,
                 onLanguageChanged = { prefs.edit().putString("language", it.name).apply() },
                 initialFavorites = prefs.getString("favorites", "").orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
@@ -55,16 +56,16 @@ class MainActivity : ComponentActivity() {
                 showProfileOnFirstRun = showProfileSetup,
                 onLocalProfileChanged = { prefs.edit().putString("local_profile", it).putBoolean("profile_seen", true).apply() },
                 onProfileSetupDismissed = { prefs.edit().putBoolean("profile_seen", true).apply() },
-                initialWeeklyPlan = prefs.getString("weekly_plan_v1", null).orEmpty(),
-                onWeeklyPlanChanged = { check(prefs.edit().putString("weekly_plan_v1", it).commit()) },
-                initialTrainingPrograms = prefs.getString("training_programs_v1", null).orEmpty(),
-                onTrainingProgramsChanged = { check(prefs.edit().putString("training_programs_v1", it).commit()) },
+                initialWeeklyPlan = training.current.weeklyPlan,
+                onWeeklyPlanChanged = training::saveWeeklyPlan,
+                initialTrainingPrograms = training.current.programs,
+                onTrainingProgramsChanged = training::savePrograms,
                 initialShazm = prefs.getString("shazm_v1", null).orEmpty(),
                 onShazmChanged = { check(prefs.edit().putString("shazm_v1", it).commit()) },
                 localUtcOffsetMillis = { java.util.TimeZone.getDefault().getOffset(it) },
-                initialChallenges = prefs.getString("custom_challenges", null).orEmpty(),
-                onChallengesChanged = { prefs.edit().putString("custom_challenges", it).apply() },
-            )
+                initialChallenges = training.current.challenges,
+                onChallengesChanged = training::saveChallenges,
+            ) }
         }
     }
 }

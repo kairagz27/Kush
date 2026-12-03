@@ -44,6 +44,53 @@ final class WorkoutFlowTests: XCTestCase {
         tap("History", in: app)
         _ = visible("Workouts saved: 1", in: app)
         _ = visible("60 × 8", in: app)
+
+        verifyShazmWithMixedWeights(in: app)
+    }
+
+    @MainActor
+    private func verifyShazmWithMixedWeights(in app: XCUIApplication) {
+        tap("Train", in: app)
+        tap("Start planned workout", in: app)
+        let pastSets = [(weight: "24", reps: "10"), (weight: "24", reps: "8"), (weight: "16", reps: "10")]
+        for (offset, set) in pastSets.enumerated() {
+            let row = offset + 1
+            enter(set.weight, in: visible("workout-squat-\(row)-weight", in: app), replacingCharacters: row == 1 ? 2 : 0)
+            enter(set.reps, in: visible("workout-squat-\(row)-reps", in: app), replacingCharacters: 1)
+            tap("workout-squat-\(row)-check", in: app)
+        }
+        _ = visible("592 kg", in: app, towardsTop: true)
+        tap("Finish", in: app)
+
+        tap("Enable", in: app)
+        enter("8", in: visible("shazm-sleep-hours", in: app))
+        for choice in ["rested-2", "energy-2", "soreness-0", "mood-2", "meal-0"] {
+            tap("shazm-\(choice)", in: app)
+        }
+        tap("See advice", in: app)
+        _ = visible("Ready for a small step", in: app, towardsTop: true)
+        tap("Close", in: app)
+
+        tap("Start planned workout", in: app)
+        _ = visible("Ready for a small step", in: app)
+        tap("Close", in: app)
+        tap("workout-squat-1-check", in: app)
+        _ = visible("144 kg", in: app, towardsTop: true)
+        tap("Shazm · Today's advice", in: app)
+        _ = visible("24 × 9", in: app, partial: true)
+        _ = visible("16 × 10", in: app, partial: true)
+        tap("Apply", in: app)
+
+        _ = visible("144 kg", in: app, towardsTop: true)
+        tap("workout-squat-2-check", in: app)
+        tap("workout-squat-3-check", in: app)
+        _ = visible("520 kg", in: app, towardsTop: true)
+        visible("Finish", in: app).doubleTap()
+        tap("History", in: app)
+        _ = visible("Workouts saved: 3", in: app)
+        _ = visible("24 × 6", in: app)
+        _ = visible("24 × 9", in: app)
+        _ = visible("16 × 10", in: app)
     }
 
     @MainActor
@@ -69,7 +116,8 @@ final class WorkoutFlowTests: XCTestCase {
     ) -> XCUIElement {
         let predicate = partial
             ? NSPredicate(format: "label CONTAINS %@", label)
-            : NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", label, label + ",", label + "\n")
+            : NSPredicate(format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+                          label, label, label + ",", label + "\n")
         let matches = app.descendants(matching: .any).matching(predicate)
         _ = matches.firstMatch.waitForExistence(timeout: 5)
         for _ in 0..<4 {

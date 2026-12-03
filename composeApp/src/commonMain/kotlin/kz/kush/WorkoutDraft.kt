@@ -7,11 +7,17 @@ internal data class DraftSet(
     init { require(rir == null || rir in 0..99) }
 
     fun validLift(exerciseId: String): LiftSet? {
-        val kg = weight.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..2000.0 } ?: return null
-        val count = reps.trim().toIntOrNull()?.takeIf { it in 1..1000 } ?: return null
+        val kg = readWorkoutWeight(weight) ?: return null
+        val count = readWorkoutReps(reps) ?: return null
         return LiftSet(exerciseId, kg, count, type, rir)
     }
 }
+
+internal fun readWorkoutWeight(value: String): Double? =
+    value.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..2000.0 }
+
+internal fun readWorkoutReps(value: String): Int? =
+    value.trim().toIntOrNull()?.takeIf { it in 1..1000 }
 
 internal data class DraftExercise(
     val exercise: Exercise,
