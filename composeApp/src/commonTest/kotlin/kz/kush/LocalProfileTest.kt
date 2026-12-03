@@ -36,10 +36,10 @@ class LocalProfileTest {
 
     @Test fun optionalProfileFieldsRoundTripAndCanBeRemoved() {
         val added = LocalProfile("Мария", null, ProfileGoal.OTHER, "Lift 10%\nNew goal",
-            lastName = "Каирбек", weightKg = 67.25, avatar = "/9j/2Q==")
+            lastName = "Каирбек", weightKg = 67.25, avatar = "/9j/2Q==", sex = ProfileSex.FEMALE)
         assertEquals("Мария Каирбек", added.displayName)
         assertEquals(added, readLocalProfile(serializeLocalProfile(added)))
-        val removed = added.copy(lastName = "", weightKg = null, avatar = null)
+        val removed = added.copy(lastName = "", weightKg = null, avatar = null, sex = null)
         assertEquals(removed, readLocalProfile(serializeLocalProfile(removed)))
     }
 

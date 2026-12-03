@@ -28,13 +28,18 @@ class ExerciseProgressTest {
 
     @Test fun doubleProgressionUsesOnlyTheLastCompleteWorkingResult() {
         fun working(vararg reps: Int) = reps.map { LiftSet("squat", 60.0, it) }
-        assertEquals(ProgressionSuggestion(60.0, listOf(11, 10, 9), false),
+        assertEquals(ProgressionSuggestion(listOf(11, 10, 9).map { SetTarget(60.0, it) }, false),
             suggestProgression(WorkingSetHistory(working(10, 9, 8), 3), 3, 8..12, 2.5))
-        assertEquals(ProgressionSuggestion(62.5, listOf(8, 8, 8), true),
+        assertEquals(ProgressionSuggestion(List(3) { SetTarget(62.5, 8) }, true),
             suggestProgression(WorkingSetHistory(working(12, 12, 12), 3), 3, 8..12, 2.5))
         assertNull(suggestProgression(WorkingSetHistory(working(12, 12), 3), 3, 8..12, 2.5))
-        val mixed = working(12, 12) + LiftSet("squat", 70.0, 12)
-        assertNull(suggestProgression(WorkingSetHistory(mixed, 3), 3, 8..12, 2.5))
+        val mixed = listOf(LiftSet("preacher-curl", 24.0, 10), LiftSet("preacher-curl", 24.0, 8),
+            LiftSet("preacher-curl", 16.0, 12))
+        assertEquals(ProgressionSuggestion(listOf(SetTarget(24.0, 11), SetTarget(24.0, 9), SetTarget(16.0, 12)), false),
+            suggestProgression(WorkingSetHistory(mixed, 3), 3, 8..12, 2.5))
+        val atTop = mixed.map { it.copy(reps = 12) }
+        assertEquals(ProgressionSuggestion(atTop.map { SetTarget(it.weightKg, 12) }, false),
+            suggestProgression(WorkingSetHistory(atTop, 3), 3, 8..12, 2.5))
         assertEquals(emptyList(), latestWorkingSets("squat", listOf(
             Workout(1, 100, working(12, 12, 12)),
             Workout(2, 200, listOf(LiftSet("squat", 70.0, 8, SetType.WARMUP))),
@@ -52,12 +57,12 @@ class ExerciseProgressTest {
         val partial = latestWorkingSets(exercise.id, WorkoutLog(storage).history)
         assertEquals(4, partial.plannedCount)
         assertEquals(3, partial.sets.size)
-        assertEquals(ProgressionSuggestion(60.0, listOf(12, 12, 12), false), suggestProgression(partial, 3, 8..12, 2.5))
+        assertEquals(ProgressionSuggestion(List(3) { SetTarget(60.0, 12) }, false), suggestProgression(partial, 3, 8..12, 2.5))
 
         log.saveDraft(previous.copy(exercises = listOf(DraftExercise(exercise, rows.take(3)))))
         assertNotNull(log.finishDraft(20L))
         val complete = latestWorkingSets(exercise.id, WorkoutLog(storage).history)
-        assertEquals(ProgressionSuggestion(62.5, listOf(8, 8, 8), true), suggestProgression(complete, 3, 8..12, 2.5))
+        assertEquals(ProgressionSuggestion(List(3) { SetTarget(62.5, 8) }, true), suggestProgression(complete, 3, 8..12, 2.5))
 
         val bench = exercises.first { it.id == "bench" }
         log.saveDraft(WorkoutDraft(exercises = listOf(DraftExercise(exercise, rows.map { it.copy(checked = false) }),
@@ -77,7 +82,7 @@ class ExerciseProgressTest {
             val log = WorkoutLog(storage)
             val old = latestWorkingSets("squat", log.history)
             assertNull(old.plannedCount)
-            assertEquals(ProgressionSuggestion(60.0, listOf(12, 12, 12), false), suggestProgression(old, 3, 8..12, 2.5))
+            assertEquals(ProgressionSuggestion(List(3) { SetTarget(60.0, 12) }, false), suggestProgression(old, 3, 8..12, 2.5))
             val bench = exercises.first { it.id == "bench" }
             log.saveDraft(WorkoutDraft(exercises = listOf(DraftExercise(bench, listOf(DraftSet(1, "50", "12", checked = true))))))
             assertNotNull(log.finishDraft(20L))
@@ -89,10 +94,13 @@ class ExerciseProgressTest {
         val exercise = exercises.first { it.id == "squat" }
         val rows = listOf(DraftSet(1, "60", "8", true), DraftSet(2, "30", "5", type = SetType.WARMUP), DraftSet(3, "60", "8"))
         val movement = DraftExercise(exercise, rows)
+        val targets = mapOf(1 to SetTarget(62.5, 8), 2 to SetTarget(100.0, 1), 3 to SetTarget(62.5, 9))
         assertEquals(rows.take(2) + rows.last().copy(weight = "62.5", reps = "9"),
-            applyProgression(movement, 62.5, listOf(8, 9)).rows)
+            applyProgression(movement, targets).rows)
         val prescribed = movement.copy(hasProgramPrescription = true)
-        assertEquals(prescribed, applyProgression(prescribed, 62.5, listOf(8, 9)))
+        assertEquals(prescribed, applyProgression(prescribed, targets))
+        assertEquals(SetTarget(62.5, 9), SetTarget.read("62,5", "9"))
+        assertNull(SetTarget.read("NaN", "9"))
     }
 
     private class Memory(private var value: String? = null) : WorkoutStorage {

@@ -16,6 +16,8 @@ fun MainViewController() = ComposeUIViewController {
     val initialWeek = remember { weeklyPlan.load() ?: preferences.stringForKey("kush_weekly_plan_v1") }
     val trainingPrograms = remember { IosTextStore("training-programs-v1.txt") }
     val initialPrograms = remember { trainingPrograms.load().orEmpty() }
+    val shazm = remember { IosTextStore("shazm-v1.txt") }
+    val initialShazm = remember { runCatching { shazm.load() }.getOrNull().orEmpty() }
     val existingPreview = log.activeDraft != null || log.history.isNotEmpty() ||
         listOf("kush_workouts", "kush_library", "kush_language", "kush_dark", "kush_favorites")
         .any { preferences.objectForKey(it) != null }
@@ -41,6 +43,8 @@ fun MainViewController() = ComposeUIViewController {
         onWeeklyPlanChanged = weeklyPlan::save,
         initialTrainingPrograms = initialPrograms,
         onTrainingProgramsChanged = trainingPrograms::save,
+        initialShazm = initialShazm,
+        onShazmChanged = shazm::save,
         localUtcOffsetMillis = { instant ->
             (NSTimeZone.localTimeZone.secondsFromGMTForDate(NSDate.dateWithTimeIntervalSince1970(instant / 1000.0)) * 1000L).toInt()
         },

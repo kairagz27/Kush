@@ -36,6 +36,7 @@ internal fun ProfileEditPage(
     var photo by rememberSaveable { mutableStateOf(profile?.avatar) }
     var selectGoal by rememberSaveable { mutableStateOf(false) }
     var attemptedSave by rememberSaveable { mutableStateOf(false) }
+    var sex by rememberSaveable { mutableStateOf(profile?.sex) }
     val goal = ProfileGoal.entries.firstOrNull { it.name == goalKey } ?: ProfileGoal.STRENGTH
     val choosePhoto = rememberAvatarPhotoChooser { photo = it }
     val scheme = MaterialTheme.colorScheme
@@ -49,7 +50,7 @@ internal fun ProfileEditPage(
     fun save() {
         attemptedSave = true
         if (validName && validSurname && validAge && validWeight && profileNoteValid(bio)) {
-            onSave(LocalProfile(name.trim(), parsedAge, goal, bio.trim(), surname.trim(), parsedWeight, photo))
+            onSave(LocalProfile(name.trim(), parsedAge, goal, bio.trim(), surname.trim(), parsedWeight, photo, sex))
         }
     }
 
@@ -118,6 +119,7 @@ internal fun ProfileEditPage(
                         "Укажи вес от 20 до 500 кг, до двух знаков после запятой, или оставь поле пустым.",
                         "Enter a weight from 20 to 500 kg, up to two decimals, or leave it blank."))
 
+                ProfileSexPicker(lang, sex) { sex = it }
                 HorizontalDivider(Modifier.padding(top = 2.dp), color = scheme.outline)
                 Text(lang.t("Өзім туралы", "О себе", "About me"), Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleLarge, fontSize = 22.sp)
