@@ -4,7 +4,7 @@
 
 ## Что проверяет CI
 
-- **Android and iOS CI** запускается для PR, веток `feature/**` и `main`. Android собирает debug APK и запускает общие тесты на Android JVM и Desktop JVM. iOS собирает Xcode-проект по общей схеме `Kush`, запускает приложение на iPhone 17 Pro Simulator, выполняет тесты Kotlin/Native и проверку интерфейса XCUITest. Сертификаты и Apple-аккаунт для этой проверки не нужны. [CI в GitHub Actions](https://github.com/kairagz27/Kush/actions/workflows/ci.yml)
+- **Android and iOS CI** запускается для PR и `main`. Android собирает debug APK и запускает общие тесты на Android JVM и Desktop JVM. iOS собирает Xcode-проект по общей схеме `Kush`, запускает приложение на iPhone 17 Pro Simulator, выполняет тесты Kotlin/Native и проверку интерфейса XCUITest. Сертификаты и Apple-аккаунт для этой проверки не нужны. При сбое старта журналы появятся в артефакте `ios-startup-failure`. [CI в GitHub Actions](https://github.com/kairagz27/Kush/actions/workflows/ci.yml)
 - Обе iOS-сборки используют Xcode 26.4.1 на `macos-26`. Симулятор использует iOS 26.4. С 28 апреля 2026 года Apple принимает загрузки, собранные с Xcode 26 и iOS 26 SDK или новее. Минимальную версию iOS для установки отдельно задаёт `IPHONEOS_DEPLOYMENT_TARGET`. [Требования Apple](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a) · [Образ macOS](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md) · [Совместимость Kotlin](https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html#version-compatibility)
 
 ## Настройте Apple-команду

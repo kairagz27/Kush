@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-      - 'feature/**'
   workflow_dispatch:
 
 permissions:
@@ -33,7 +32,18 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
             "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
       - name: Assemble debug APK and run tests
-        run: ./gradlew --no-daemon --stacktrace :composeApp:assembleDebug :composeApp:testDebugUnitTest :composeApp:desktopTest
+        shell: bash
+        run: |
+          build_log="$RUNNER_TEMP/kush-android-build.log"
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon --stacktrace :composeApp:assembleDebug :composeApp:testDebugUnitTest :composeApp:desktopTest 2>&1 | tee "$build_log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'Received status code (429|502|503|504)' "$build_log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 20))"
+          done
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
@@ -42,6 +52,7 @@ jobs:
             composeApp/build/outputs/apk/debug/*.apk
             composeApp/build/test-results/testDebugUnitTest/*.xml
             composeApp/build/test-results/desktopTest/*.xml
+            ${{ runner.temp }}/kush-android-build.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -87,6 +98,7 @@ jobs:
           app="$RUNNER_TEMP/kush-build/Build/Products/Debug-iphonesimulator/Kush.app"
           logs="$RUNNER_TEMP/kush-ci"
           bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CADisableMinimumFrameDurationOnPhone' "$app/Info.plist")" = true
           test -f "$app/PrivacyInfo.xcprivacy"
           codesign --verify --deep --strict "$app"
           xcrun simctl install "$SIMULATOR_ID" "$app"
@@ -121,6 +133,18 @@ jobs:
               echo "::endgroup::"
             fi
           done
+      - name: Preserve iPhone startup diagnostics
+        if: failure() && steps.ios_launch.outcome == 'failure'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ios-startup-failure
+          path: |
+            ${{ runner.temp }}/kush-ci/*.log
+            ${{ runner.temp }}/kush-ci/*.ips
+            ${{ runner.temp }}/kush-ci/*.crash
+            ${{ runner.temp }}/kush-ci/launch.png
+          if-no-files-found: warn
+          retention-days: 7
       - name: Run shared Kotlin/Native tests
         if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
         run: ./gradlew --no-daemon --stacktrace :composeApp:iosSimulatorArm64Test --device "$SIMULATOR_ID"
