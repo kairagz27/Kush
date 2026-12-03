@@ -222,7 +222,7 @@ internal fun WorkoutHistoryEditor(
                         "The set will be removed from history when you save the changes.",
                     )
                     workout.programOccurrenceKey != null -> lang.words(
-                        "Жаттығу тарихтан жойылып, бағдарлама күні қайта қолжетімді болады.",
+                        "Жаттығу тарихтан жойылып, жоспарланған күн қайта қолжетімді болады.",
                         "Тренировка исчезнет из истории, и запланированный день снова станет доступен.",
                         "The workout will be removed from history and its scheduled day will open again.",
                     )

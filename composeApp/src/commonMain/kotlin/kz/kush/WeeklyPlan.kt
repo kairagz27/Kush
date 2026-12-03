@@ -10,15 +10,20 @@ internal enum class PlanWeekday(val full: ProgramLabel, val short: ProgramLabel)
     SUN(ProgramLabel("Жексенбі", "Воскресенье", "Sunday"), ProgramLabel("Жс", "Вс", "Su")),
 }
 
-internal fun localPlanDay(epochMillis: Long, utcOffsetMillis: Int): PlanWeekday {
-    // 1970-01-01 was a Thursday. floorDiv also covers dates west of UTC on day zero.
-    val localDays = epochMillis.floorDiv(DayMs) + (epochMillis.mod(DayMs) + utcOffsetMillis).floorDiv(DayMs)
-    return PlanWeekday.entries[(localDays + 3L).mod(7L).toInt()]
-}
+internal fun localPlanDay(epochMillis: Long, utcOffsetMillis: Int): PlanWeekday =
+    planWeekday(localTrainingDay(epochMillis, utcOffsetMillis))
+
+// 1970-01-01 was a Thursday.
+internal fun planWeekday(date: Long): PlanWeekday = PlanWeekday.entries[(date + 3L).mod(7L).toInt()]
 
 internal sealed interface PlanRoutineRef {
     data class Saved(val id: String) : PlanRoutineRef
     data class Preset(val source: PresetTitleRef) : PlanRoutineRef
+}
+
+internal fun PlanRoutineRef.token(): String = when (this) {
+    is PlanRoutineRef.Saved -> "saved:$id"
+    is PlanRoutineRef.Preset -> "preset:${source.token()}"
 }
 
 internal data class ScheduledRoutine(val title: String, val lifts: List<PresetLift>)
@@ -42,11 +47,7 @@ internal data class WeeklyPlan(val assignments: Map<PlanWeekday, PlanRoutineRef>
 // scheduled routines always use the latest title, ordering and per-set overrides from the library.
 internal fun serializeWeeklyPlan(plan: WeeklyPlan): String = PlanWeekday.entries.mapNotNull { day ->
     val ref = plan[day] ?: return@mapNotNull null
-    val token = when (ref) {
-        is PlanRoutineRef.Saved -> "saved:${ref.id}"
-        is PlanRoutineRef.Preset -> "preset:${ref.source.token()}"
-    }
-    "${day.name}|$token"
+    "${day.name}|${ref.token()}"
 }.joinToString("\n")
 
 internal fun readWeeklyPlan(raw: String, records: List<LibraryEntry>): WeeklyPlan {

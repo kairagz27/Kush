@@ -162,8 +162,43 @@ jobs:
           xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
             -resultBundlePath "$RUNNER_TEMP/kush-ci/Workout.xcresult" -parallel-testing-enabled NO \
-            -only-testing:KushUITests/WorkoutFlowTests ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+            -only-testing:KushUITests/WorkoutFlowTests/testScheduledSetSurvivesTerminationAndFinishesOnce \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= test | tee "$RUNNER_TEMP/kush-ci/xctest.log"
+      - name: Exercise planned Shazm progression on the iPhone Simulator
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/kush-build/Build/Products/Debug-iphonesimulator/Kush.app"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          weekdays=(MON TUE WED THU FRI SAT SUN)
+          library='local-1|ROUTINE|Arm day|preacher-curl|FULL_BODY|BODYWEIGHT|preacher-curl,2,8,12'
+          for scheduled_day in tomorrow today; do
+            xcrun simctl uninstall "$SIMULATOR_ID" "$bundle_id"
+            xcrun simctl install "$SIMULATOR_ID" "$app"
+            container="$(xcrun simctl get_app_container "$SIMULATOR_ID" "$bundle_id" data)"
+            directory="$container/Library/Application Support/Kush"
+            mkdir -p "$directory"
+            today="$(date +%u)"
+            if [[ "$scheduled_day" == tomorrow ]]; then
+              weekday="${weekdays[today % 7]}"
+              test_case=testPlannedProgressionOnRestDaySurvivesTerminationAndCanBeUndone
+            else
+              weekday="${weekdays[today - 1]}"
+              test_case=testSavedProgressionWithTodaysReadyCheckInStartsAndFinishesOnce
+            fi
+            weekly="$weekday|saved:local-1"
+            previous_at="$(( ($(date +%s) - 86400) * 1000 ))"
+            history="$(printf 'KUSH4\n1|%s|preacher-curl,24.0,10,WORKING,;preacher-curl,24.0,8,WORKING,||||preacher-curl,2' "$previous_at")"
+            printf 'KUSH-DATA1|%s|-1|%s|%s|0|0\n%s%s%s' \
+              "${#history}" "${#library}" "${#weekly}" "$history" "$library" "$weekly" > "$directory/training-data-v1.txt"
+            xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
+              -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
+              -resultBundlePath "$RUNNER_TEMP/kush-ci/Shazm-$scheduled_day.xcresult" -parallel-testing-enabled NO \
+              -only-testing:"KushUITests/WorkoutFlowTests/$test_case" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+              CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= test \
+              | tee "$RUNNER_TEMP/kush-ci/shazm-$scheduled_day.log"
+          done
       - name: Transfer a real Android backup through the iPhone app
         if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
         shell: bash

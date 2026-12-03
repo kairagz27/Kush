@@ -269,6 +269,7 @@ fun App(
     var weeklyPlan by remember { mutableStateOf(readWeeklyPlan(initialWeeklyPlan, libraryRecords)) }
     var trainingPrograms by remember { mutableStateOf(readTrainingPrograms(initialTrainingPrograms)) }
     var trainingProgramsOpen by remember { mutableStateOf(false) }
+    var programPlanTarget by remember { mutableStateOf<ProgramSlot?>(null) }
     var weeklyPlanOpen by remember { mutableStateOf(false) }
     var editingPlanDay by remember { mutableStateOf<PlanWeekday?>(null) }
     var weeklySaveError by remember { mutableStateOf(false) }
@@ -316,13 +317,21 @@ fun App(
     var history by remember(log) { mutableStateOf(log.history) }
     var shazm by remember { mutableStateOf(readShazm(initialShazm)) }
     var shazmOpen by remember { mutableStateOf(false) }
+    var shazmCheckInRequested by remember { mutableStateOf(false) }
     var shazmPromptedDay by remember { mutableStateOf<Long?>(null) }
-    fun saveShazm(updated: ShazmState): Boolean = try {
-        onShazmChanged(serializeShazm(updated))
-        shazm = updated
-        true
-    } catch (_: Exception) {
-        false
+    fun saveShazm(updated: ShazmState): Boolean {
+        if (updated == shazm) return true
+        return try {
+            onShazmChanged(serializeShazm(updated))
+            shazm = updated
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+    fun closeShazm() {
+        shazmOpen = false
+        shazmCheckInRequested = false
     }
     val completedOccurrences = remember(history) { history.mapNotNull { it.programOccurrenceKey }.toSet() }
     var lastFinished by remember { mutableStateOf<Workout?>(null) }
@@ -335,6 +344,10 @@ fun App(
     } catch (_: Exception) {
         error = true
         false
+    }
+    LaunchedEffect(session?.programOccurrenceKey, shazm.plannedProgression?.occurrenceKey) {
+        val occurrenceKey = session?.programOccurrenceKey
+        if (occurrenceKey != null) saveShazm(shazm.removePlanned(occurrenceKey))
     }
     var confirmDiscard by remember { mutableStateOf(false) }
     var activeRest by remember { mutableStateOf<ActiveRest?>(null) }
@@ -365,19 +378,22 @@ fun App(
         screen = Screen.TRAIN
         lastFinished = null
     }
-    fun startPlan(
-        plan: List<PresetLift>, title: String, prescribedExerciseIds: Set<String> = emptySet(), occurrenceKey: String? = null,
-    ): Boolean {
+    fun freshTrainingDay(): Long = now().let { localTrainingDay(it, localUtcOffsetMillis(it)) }
+    fun startWorkoutDraft(draft: WorkoutDraft, scheduled: PlannedWorkout? = null): Boolean {
+        val occurrenceKey = scheduled?.occurrenceKey
         if (session?.exercises?.isNotEmpty() == true ||
             (occurrenceKey != null && log.history.any { it.programOccurrenceKey == occurrenceKey })) return false
-        val draft = scheduledWorkoutDraft(plan, title, inventory, log::lastSets) ?: return false
-        val sessionDraft = if (occurrenceKey == null) draft else draft.copy(
-            exercises = draft.exercises.map { it.copy(hasProgramPrescription = it.exercise.id in prescribedExerciseIds) },
-            programOccurrenceKey = occurrenceKey,
-        )
+        val startDay = freshTrainingDay()
+        if (scheduled != null && scheduled.date != startDay) return false
+        val readiness = shazm.days[startDay]?.answers?.readiness.takeIf { shazm.enabled == true }
+        val pending = shazm.plannedProgression
+        val sessionDraft = if (scheduled == null) draft else
+            applyPlannedShazmProgression(pending, scheduled, draft, log.history, readiness)
         if (!saveSession(sessionDraft)) return false
-        if (shazm.enabled == true && shazm.days[trainingDay]?.answers?.readiness == Readiness.READY &&
-            shazmChanges(sessionDraft, history, Readiness.READY).isNotEmpty()) shazmOpen = true
+        if (occurrenceKey != null) saveShazm(shazm.removePlanned(occurrenceKey))
+        trainingDay = startDay
+        if (readiness == Readiness.READY && (pending == null || occurrenceKey != pending.occurrenceKey) &&
+            shazmChanges(sessionDraft, history, readiness).isNotEmpty()) shazmOpen = true
         addedExerciseMotionId = null
         customRoutine = null; presetDay = null; presetProgram = null; customProgram = null
         activeRest = null; lastFinished = null
@@ -385,11 +401,20 @@ fun App(
         screen = Screen.TRAIN
         return true
     }
+    fun startPlan(plan: List<PresetLift>, title: String): Boolean =
+        scheduledWorkoutDraft(plan, title, inventory, log::lastSets)?.let { startWorkoutDraft(it) } ?: false
+    fun startScheduled(workout: PlannedWorkout): Boolean {
+        if (!availableExerciseIds.containsAll(workout.prescribedExerciseIds)) return false
+        val draft = workout.draft(inventory, log::lastSets) ?: return false
+        return startWorkoutDraft(draft, workout)
+    }
+    fun closeProgramPlan() {
+        trainingProgramsOpen = false
+        programPlanTarget = null
+    }
     fun startProgramWorkout(workout: ProgramWorkout) {
-        if (availableExerciseIds.containsAll(workout.prescribedExerciseIds) &&
-            startPlan(workout.lifts, workout.title, workout.prescribedExerciseIds, workout.occurrenceKey)) {
-            trainingProgramsOpen = false
-        }
+        val planned = trainingPrograms.active?.let { programPlanWorkout(it, workout) } ?: return
+        if (startScheduled(planned)) closeProgramPlan()
     }
     fun resumeWorkout() {
         detail = null
@@ -401,10 +426,44 @@ fun App(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val shazmDay = shazm.days[trainingDay]
+    fun nextWorkout(date: Long) = nextPlannedWorkout(date, weeklyPlan, trainingPrograms, libraryRecords,
+        lang, completedOccurrences, availableExerciseIds)
+    fun savedWorkout(progression: PlannedShazmProgression, date: Long) =
+        findPlannedWorkout(progression.occurrenceKey, progression.date, date, weeklyPlan, trainingPrograms,
+            libraryRecords, lang, completedOccurrences, availableExerciseIds)
+    fun workoutPreview(workout: PlannedWorkout?): PlannedShazmPreview? {
+        val draft = workout?.draft(inventory, log::lastSets) ?: return null
+        return plannedShazmPreview(workout, draft, history)
+    }
+    fun openShazmPlan(workout: PlannedWorkout?) {
+        closeShazm()
+        when (val source = workout?.source) {
+            is PlannedWorkoutSource.Program -> {
+                programPlanTarget = source.slot
+                trainingProgramsOpen = true
+            }
+            is PlannedWorkoutSource.Weekly -> {
+                openWeek()
+                editingPlanDay = source.weekday
+            }
+            null -> openWeek()
+        }
+    }
+    val pendingProgression = shazm.plannedProgression
+    val savedPlannedWorkout = remember(pendingProgression, weeklyPlan, trainingPrograms, trainingDay,
+        libraryRecords, lang, completedOccurrences, availableExerciseIds) {
+        pendingProgression?.let { savedWorkout(it, trainingDay) }
+    }
+    val savedPreview = remember(savedPlannedWorkout, inventory, history) {
+        workoutPreview(savedPlannedWorkout)?.progression
+    }
+    val validProgression = savedPreview?.takeIf { pendingProgression?.matches(it) == true }
     val workoutToday = remember(history, trainingDay, localUtcOffsetMillis) {
         history.firstOrNull { localTrainingDay(it.finishedAt, localUtcOffsetMillis(it.finishedAt)) == trainingDay }
     }
+    val progressionWaitingToday = validProgression?.date == trainingDay && shazmDay?.answers == null
     val canAskShazm = shazm.enabled == true && shazmDay == null && shazmPromptedDay != trainingDay &&
+        !progressionWaitingToday &&
         screen == Screen.TRAIN && session == null && workoutToday == null && profileMode == null &&
         !profilePageOpen && !drawer.isOpen && !weeklyPlanOpen && !trainingProgramsOpen
     LaunchedEffect(trainingDay, canAskShazm) {
@@ -463,7 +522,7 @@ fun App(
                     openBackup = backupPlatform?.let { { scope.launch { drawer.close(); backupOpen = true } } },
                     shazmEnabled = shazm.enabled == true,
                     onToggleShazm = { enabled ->
-                        if (saveShazm(shazm.copy(enabled = enabled)) && !enabled) shazmOpen = false
+                        if (saveShazm(shazm.copy(enabled = enabled)) && !enabled) closeShazm()
                     })
             },
         ) {
@@ -537,7 +596,9 @@ fun App(
                         ) {
                             if (programHasPriority) item("training-program") { programCard() }
                             item {
-                                val planned = if (programHasPriority) null else weeklyPlan[today]?.resolve(libraryRecords, lang)
+                                val planned = if (programHasPriority) null else
+                                    weeklyPlanWorkout(trainingDay, weeklyPlan, libraryRecords, lang)
+                                val plannedFinished = planned != null && planned.occurrenceKey in completedOccurrences
                                 val openRoutines = {
                                     detail = null
                                     pickingForWorkout = false
@@ -547,6 +608,8 @@ fun App(
                                 Banner(
                                     planned?.title ?: lang.t("Бүгінгі жаттығу", "Сегодня в зале", "Today at the gym"),
                                     when {
+                                        plannedFinished -> lang.t("Бүгінгі жоспар орындалды.",
+                                            "Тренировка по плану завершена.", "Today's planned workout is complete.")
                                         planned != null -> today.full.text(lang) + " · " +
                                             lang.t("Апталық жоспар бойынша", "По плану на неделю", "On your weekly plan")
                                         !programHasPriority && weeklyPlan.assignments.isNotEmpty() -> lang.t("Бүгін жоспар бойынша демалыс.",
@@ -554,12 +617,14 @@ fun App(
                                         else -> lang.t("Салмақ пен қайталауды жаз.", "Записывай подходы. Смотри, где прибавил.", "Log sets. See what improved.")
                                     },
                                 ) {
-                                    Button(onClick = {
-                                        if (planned != null) startPlan(planned.lifts, planned.title) else openRoutines()
-                                    }, modifier = Modifier.fillMaxWidth(),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Leaf, contentColor = Ink)) {
-                                        Text(if (planned == null) lang.t("Жаттығуды бастау", "Начать тренировку", "Start workout")
-                                            else lang.t("Жоспар бойынша бастау", "Начать по плану", "Start planned workout"))
+                                    if (!plannedFinished) {
+                                        Button(onClick = {
+                                            if (planned != null) startScheduled(planned) else openRoutines()
+                                        }, modifier = Modifier.fillMaxWidth(),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Leaf, contentColor = Ink)) {
+                                            Text(if (planned == null) lang.t("Жаттығуды бастау", "Начать тренировку", "Start workout")
+                                                else lang.t("Жоспар бойынша бастау", "Начать по плану", "Start planned workout"))
+                                        }
                                     }
                                     if (planned != null) TextButton(onClick = openRoutines, modifier = Modifier.fillMaxWidth(),
                                         colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
@@ -580,6 +645,10 @@ fun App(
                                     onFeedback = { feeling ->
                                         if (shazmDay != null) saveShazm(shazm.record(trainingDay, shazmDay.copy(feeling = feeling)))
                                     },
+                                    animationVisible = screen == Screen.TRAIN && !shazmOpen && !drawer.isOpen &&
+                                        profileMode == null && !weeklyPlanOpen && !trainingProgramsOpen &&
+                                        !backupOpen && dashboardDetail == null,
+                                    progressionWaitingToday = progressionWaitingToday,
                                 )
                             }
                             item("weekly-plan") { WeeklyPlanTile(lang, weeklyPlan, today, ::openWeek) }
@@ -670,29 +739,62 @@ fun App(
         }
         if (shazmOpen && shazm.enabled == true) {
             val answers = shazmDay?.answers
-            if (answers == null) ShazmCheckInSheet(lang, dismiss = {
-                if (shazmDay == null) saveShazm(shazm.record(trainingDay, CheckIn(now())))
-                shazmOpen = false
-            }, save = { completed ->
-                val instant = now()
-                val date = localTrainingDay(instant, localUtcOffsetMillis(instant))
-                val saved = saveShazm(shazm.record(date, CheckIn(instant, completed)))
-                if (saved) trainingDay = date
-                saved
-            }) else {
-                val draft = session
+            val draft = session
+            if (shazmCheckInRequested || (answers == null && (draft != null || pendingProgression == null))) {
+                ShazmCheckInSheet(lang, dismiss = {
+                    val instant = now()
+                    val date = localTrainingDay(instant, localUtcOffsetMillis(instant))
+                    if (shazm.days[date] == null) saveShazm(shazm.record(date, CheckIn(instant)))
+                    closeShazm()
+                }, save = { completed ->
+                    val instant = now()
+                    val date = localTrainingDay(instant, localUtcOffsetMillis(instant))
+                    val saved = saveShazm(shazm.record(date, CheckIn(instant, completed)))
+                    if (saved) {
+                        trainingDay = date
+                        shazmCheckInRequested = false
+                    }
+                    saved
+                })
+            } else if (draft != null && answers != null) {
                 val readiness = answers.readiness
-                val changes = if (draft == null) emptyList() else remember(draft, history, readiness) {
-                    shazmChanges(draft, history, readiness)
-                }
+                val changes = remember(draft, history, readiness) { shazmChanges(draft, history, readiness) }
                 ShazmAdviceSheet(lang, draft, readiness, shazm.similarDays(trainingDay, readiness), changes,
-                    dismiss = { shazmOpen = false }, apply = {
+                    dismiss = ::closeShazm, apply = {
                         val current = session
-                        val saved = current != null && saveSession(applyShazmChanges(current,
-                            shazmChanges(current, history, readiness)))
-                        if (saved) shazmOpen = false
-                        saved
+                        val currentReadiness = shazm.days[freshTrainingDay()]?.answers?.readiness
+                        val changes = if (current != null && currentReadiness != null)
+                            shazmChanges(current, history, currentReadiness) else emptyList()
+                        current != null && changes.isNotEmpty() && saveSession(applyShazmChanges(current, changes))
                     })
+            } else {
+                val workout = remember(trainingDay, weeklyPlan, trainingPrograms, libraryRecords, lang,
+                    completedOccurrences, availableExerciseIds) { nextWorkout(trainingDay) }
+                val upcoming = remember(workout, inventory, history) { workoutPreview(workout) }
+                val confirmed = validProgression?.takeIf { it.occurrenceKey == workout?.occurrenceKey }
+                val readiness = answers?.readiness
+                ShazmPlannedAdviceSheet(lang, trainingDay, readiness,
+                    readiness?.let { shazm.similarDays(trainingDay, it) },
+                    workout = workout, progression = confirmed ?: upcoming?.progression, saved = confirmed != null,
+                    reason = upcoming?.reason, needsNewSuggestion = pendingProgression != null && validProgression == null,
+                    inventory = inventory, dismiss = ::closeShazm, openPlan = { openShazmPlan(workout) },
+                    save = {
+                        val offered = upcoming?.progression
+                        val date = freshTrainingDay()
+                        val current = workoutPreview(nextWorkout(date))?.progression
+                        val alreadySaved = shazm.plannedProgression
+                        val savedElsewhere = alreadySaved != null && alreadySaved.occurrenceKey != current?.occurrenceKey &&
+                            alreadySaved.matches(workoutPreview(savedWorkout(alreadySaved, date))?.progression)
+                        current != null && offered != null && offered.matches(current) && offered.date == current.date &&
+                            shazm.days[date]?.answers?.readiness == Readiness.READY && !savedElsewhere &&
+                            alreadySaved?.matches(current) != true && saveShazm(shazm.savePlanned(current))
+                    },
+                    cancel = { pendingProgression != null && saveShazm(shazm.removePlanned(pendingProgression.occurrenceKey)) },
+                    checkIn = { shazmCheckInRequested = true },
+                    otherSaved = validProgression.takeIf { confirmed == null },
+                    openSavedPlan = { openShazmPlan(savedPlannedWorkout) },
+                    canCancel = pendingProgression != null,
+                )
             }
         }
         if (backupOpen && backupPlatform != null) {
@@ -705,7 +807,7 @@ fun App(
                     activeRest = null
                     lastFinished = null
                     error = false
-                    shazmOpen = false
+                    closeShazm()
                     val imported = backup.data
                     libraryRecords = readLibrary(imported.library)
                     weeklyPlan = readWeeklyPlan(imported.weeklyPlan, libraryRecords)
@@ -720,11 +822,15 @@ fun App(
         if (weeklyPlanOpen && !routineEditorOpen) {
             WeeklyPlanSheet(lang, weeklyPlan, today, libraryRecords, editingPlanDay, { editingPlanDay = it },
                 dismiss = { weeklyPlanOpen = false; editingPlanDay = null }, assign = ::assignWeekday,
-                createRoutine = { editingRoutine = null; routineEditorOpen = true })
+                createRoutine = { editingRoutine = null; routineEditorOpen = true },
+                savedProgression = validProgression.takeIf { savedPlannedWorkout?.source is PlannedWorkoutSource.Weekly },
+                progressionWeekday = (savedPlannedWorkout?.source as? PlannedWorkoutSource.Weekly)?.weekday,
+                inventory = inventory)
         }
         if (trainingProgramsOpen) {
             TrainingProgramsSheet(lang, trainingPrograms, trainingDay, inventory, ::saveTrainingPrograms,
-                ::startProgramWorkout, { trainingProgramsOpen = false }, completedOccurrences)
+                ::startProgramWorkout, ::closeProgramPlan, completedOccurrences, planTarget = programPlanTarget,
+                savedProgression = validProgression.takeIf { savedPlannedWorkout?.source is PlannedWorkoutSource.Program })
         }
         if (showCreateMenu) KushSheet(
             title = lang.t("Кітапханаға қосу", "Добавить в библиотеку", "Add to library"),
@@ -763,7 +869,8 @@ fun App(
                 scrollState = templateScroll,
             ) {
                 TemplateEditor(lang, inventory, existing, templateScroll, { name, plan, titleRef ->
-                    val nextId = (libraryRecords.maxOfOrNull { it.id.removePrefix("local-").toLongOrNull() ?: 0L } ?: 0L) + 1
+                    val latestId = libraryRecords.maxOfOrNull { it.id.removePrefix("local-").toLongOrNull() ?: 0L } ?: 0L
+                    val nextId = maxOf(latestId + 1, now())
                     val entry = LibraryEntry(existing?.id ?: "local-$nextId", LibraryKind.ROUTINE, name,
                         items = plan.map { it.exerciseId }, templateLifts = plan,
                         templateTitleRef = titleRef, personalTemplateTitle = titleRef == null)
