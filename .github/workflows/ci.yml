@@ -1,0 +1,100 @@
+name: Android and iOS CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android build and JVM tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android API 35
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+      - name: Assemble debug APK and run tests
+        run: ./gradlew --no-daemon --stacktrace :composeApp:assembleDebug :composeApp:testDebugUnitTest :composeApp:desktopTest
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: android-ci
+          path: |
+            composeApp/build/outputs/apk/debug/*.apk
+            composeApp/build/test-results/testDebugUnitTest/*.xml
+            composeApp/build/test-results/desktopTest/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ios:
+    name: iPhone Simulator and native tests
+    runs-on: macos-26
+    timeout-minutes: 55
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      IOS_SIM_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-4
+      IOS_SIM_DEVICE: com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify Xcode and boot iPhone Simulator
+        shell: bash
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          simulator_id="$(xcrun simctl create 'Kush CI' "$IOS_SIM_DEVICE" "$IOS_SIM_RUNTIME")"
+          echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$simulator_id"
+          xcrun simctl bootstatus "$simulator_id" -b
+      - name: Build and launch unsigned Kush
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/kush-ci"
+          xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
+            -resultBundlePath "$RUNNER_TEMP/kush-ci/Build.xcresult" \
+            CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/kush-ci/xcodebuild.log"
+          app="$RUNNER_TEMP/kush-build/Build/Products/Debug-iphonesimulator/Kush.app"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          test -f "$app/PrivacyInfo.xcprivacy"
+          xcrun simctl install "$SIMULATOR_ID" "$app"
+          launch="$(xcrun simctl launch "$SIMULATOR_ID" "$bundle_id")"
+          echo "$launch"
+          pid="${launch##*: }"
+          [[ "$pid" =~ ^[0-9]+$ ]]
+          sleep 5
+          ps -p "$pid" -o pid=
+          xcrun simctl io "$SIMULATOR_ID" screenshot "$RUNNER_TEMP/kush-ci/launch.png"
+      - name: Run shared Kotlin/Native tests
+        run: ./gradlew --no-daemon --stacktrace :composeApp:iosSimulatorArm64Test
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ios-simulator-ci
+          path: |
+            ${{ runner.temp }}/kush-ci
+            composeApp/build/test-results/iosSimulatorArm64Test/*.xml
+          if-no-files-found: ignore
+          retention-days: 7

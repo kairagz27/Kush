@@ -323,7 +323,7 @@ fun App(
             kotlinx.coroutines.delay(minOf(60_000L, DayMs - millisInDay))
         }
     }
-    val remaining = (((activeRest?.until ?: 0L) - clock + 999L) / 1000L).coerceAtLeast(0L)
+    val remaining = activeRest?.let { remainingRestSeconds(it.until, clock) } ?: 0L
     fun choose(exercise: Exercise) {
         val oldDraft = session
         if (oldDraft?.exercises?.none { it.exercise.id == exercise.id } != false) {

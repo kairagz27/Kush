@@ -1,19 +1,21 @@
 package kz.kush
 
+import androidx.compose.runtime.remember
 import androidx.compose.ui.window.ComposeUIViewController
 import platform.Foundation.*
 
 fun MainViewController() = ComposeUIViewController {
     val preferences = NSUserDefaults.standardUserDefaults
-    val log = androidx.compose.runtime.remember {
-        WorkoutLog(object : WorkoutStorage {
-            override fun load(): String? = preferences.stringForKey("kush_workouts")
-            override fun save(value: String) {
-                preferences.setObject(value, forKey = "kush_workouts")
-            }
+    val log = remember {
+        val workouts = IosTextStore("workouts-v1.txt")
+        WorkoutLog(WorkoutSnapshotStorage(workouts::load, workouts::save) {
+            preferences.stringForKey("kush_workouts")
         })
     }
-    val existingPreview = listOf("kush_workouts", "kush_library", "kush_language", "kush_dark", "kush_favorites")
+    val weeklyPlan = remember { IosTextStore("weekly-plan-v1.txt") }
+    val initialWeek = remember { weeklyPlan.load() ?: preferences.stringForKey("kush_weekly_plan_v1") }
+    val existingPreview = log.activeDraft != null || log.history.isNotEmpty() ||
+        listOf("kush_workouts", "kush_library", "kush_language", "kush_dark", "kush_favorites")
         .any { preferences.objectForKey(it) != null }
     App(
         log = log,
@@ -33,8 +35,8 @@ fun MainViewController() = ComposeUIViewController {
             preferences.setBool(true, forKey = "kush_profile_seen")
         },
         onProfileSetupDismissed = { preferences.setBool(true, forKey = "kush_profile_seen") },
-        initialWeeklyPlan = preferences.stringForKey("kush_weekly_plan_v1").orEmpty(),
-        onWeeklyPlanChanged = { preferences.setObject(it, forKey = "kush_weekly_plan_v1") },
+        initialWeeklyPlan = initialWeek.orEmpty(),
+        onWeeklyPlanChanged = weeklyPlan::save,
         localUtcOffsetMillis = { instant ->
             (NSTimeZone.localTimeZone.secondsFromGMTForDate(NSDate.dateWithTimeIntervalSince1970(instant / 1000.0)) * 1000L).toInt()
         },
