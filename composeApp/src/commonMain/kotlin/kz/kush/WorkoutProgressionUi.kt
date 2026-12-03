@@ -66,12 +66,14 @@ internal fun WorkoutProgressionPanel(
             var reps by remember(suggestion) { mutableStateOf(suggestion.reps.joinToString("/")) }
             val editedWeight = weight.inputKg()
             val editedReps = reps.inputReps(rows.size)
-            Text(if (suggestion.increasesLoad) {
-                lang.t("Барлық жұмыс тәсілі мақсатқа жетті. Келесі салмақты қолданып көріңіз.",
+            Text(when {
+                suggestion.increasesLoad -> lang.t("Барлық жұмыс тәсілі мақсатқа жетті. Келесі салмақты қолданып көріңіз.",
                     "Во всех рабочих подходах достигнут верх диапазона. Попробуйте следующий вес.",
                     "Every working set reached the top of the range. Try the next weight.")
-            } else {
-                lang.t("Салмақты сақтап, мақсат ауқымында қайталауды қосыңыз.",
+                !previous.complete -> lang.t("Алдыңғы жұмыс тәсілдерінің толықтығы расталмады, салмақты сақтаңыз.",
+                    "Полнота прошлых рабочих подходов не подтверждена, сохраните текущий вес.",
+                    "Keep the weight because the previous working set count could not be confirmed.")
+                else -> lang.t("Салмақты сақтап, мақсат ауқымында қайталауды қосыңыз.",
                     "Сохраните вес и добавьте повторения в пределах целевого диапазона.",
                     "Keep the weight and build reps within your target range.")
             }, color = MaterialTheme.colorScheme.onSurfaceVariant)

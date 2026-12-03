@@ -45,6 +45,9 @@ internal data class WorkoutDraft(
     val exerciseDetails: Map<String, WorkoutExerciseDetail> get() = exercises.filter { e ->
         e.rows.any { it.checked && it.validLift(e.exercise.id) != null } && (e.note.isNotBlank() || e.restSeconds > 0)
     }.associate { e -> e.exercise.id to WorkoutExerciseDetail(e.note.trim(), e.restSeconds) }
+    val plannedWorkingSets: Map<String, Int> get() = exercises.mapNotNull { movement ->
+        movement.rows.count { it.type == SetType.WORKING }.takeIf { it > 0 }?.let { movement.exercise.id to it }
+    }.toMap()
 
     fun add(item: DraftExercise): WorkoutDraft = if (exercises.any { it.exercise.id == item.exercise.id }) this else copy(exercises = exercises + item)
     fun update(item: DraftExercise): WorkoutDraft =

@@ -181,6 +181,7 @@ data class Workout internal constructor(
     val id: Long, val finishedAt: Long, val sets: List<LiftSet>,
     internal val title: String?, internal val exerciseDetails: Map<String, WorkoutExerciseDetail>,
     internal val programOccurrenceKey: String? = null,
+    internal val plannedWorkingSets: Map<String, Int> = emptyMap(),
 ) {
     constructor(id: Long, finishedAt: Long, sets: List<LiftSet>) : this(id, finishedAt, sets, null, emptyMap())
 }
@@ -209,7 +210,7 @@ class WorkoutLog(private val storage: WorkoutStorage) {
         val sets = draft.completedSets
         if (sets.isEmpty()) return null
         val save = draftStorage?.let { it::saveCompletedDraft } ?: storage::save
-        val workout = finish(sets, now, draft.title, draft.exerciseDetails, draft.programOccurrenceKey, save)
+        val workout = finish(sets, now, draft.title, draft.exerciseDetails, draft.programOccurrenceKey, draft.plannedWorkingSets, save)
         activeDraft = null
         return workout
     }
@@ -221,11 +222,11 @@ class WorkoutLog(private val storage: WorkoutStorage) {
     fun finish(sets: List<LiftSet>, now: Long): Workout = finish(sets, now, null, emptyMap())
 
     internal fun finish(sets: List<LiftSet>, now: Long, title: String?, details: Map<String, WorkoutExerciseDetail>): Workout =
-        finish(sets, now, title, details, null, storage::save)
+        finish(sets, now, title, details, null, emptyMap(), storage::save)
 
     private fun finish(
         sets: List<LiftSet>, now: Long, title: String?, details: Map<String, WorkoutExerciseDetail>,
-        programOccurrenceKey: String?, save: (String) -> Unit,
+        programOccurrenceKey: String?, plannedWorkingSets: Map<String, Int>, save: (String) -> Unit,
     ): Workout {
         require(now >= 0)
         require(sets.isNotEmpty())
@@ -233,7 +234,7 @@ class WorkoutLog(private val storage: WorkoutStorage) {
         check(lastId < Long.MAX_VALUE)
         val ids = sets.map { it.exerciseId }.toSet()
         require(details.keys.all(ids::contains))
-        val workout = Workout(lastId + 1L, now, sets.toList(), title?.take(100), details.toMap(), programOccurrenceKey)
+        val workout = Workout(lastId + 1L, now, sets.toList(), title?.take(100), details.toMap(), programOccurrenceKey, plannedWorkingSets)
         val next = (workouts + workout).sortedWith(compareByDescending<Workout> { it.finishedAt }.thenByDescending { it.id })
         // Do not report success in memory when durable storage has failed.
         save(encode(next))
@@ -252,9 +253,15 @@ class WorkoutLog(private val storage: WorkoutStorage) {
         .maxWithOrNull(compareBy<LiftSet> { it.weightKg }.thenBy { it.reps })
 
     private fun encode(items: List<Workout>): String {
-        val typed = items.any { workout -> workout.programOccurrenceKey != null ||
+        val counted = items.any { it.plannedWorkingSets.isNotEmpty() }
+        val typed = counted || items.any { workout -> workout.programOccurrenceKey != null ||
             workout.sets.any { it.type != SetType.WORKING || it.rir != null } }
-        return items.joinToString("\n", prefix = if (typed) "KUSH3\n" else "KUSH2\n") { workout ->
+        val version = when {
+            counted -> "KUSH4"
+            typed -> "KUSH3"
+            else -> "KUSH2"
+        }
+        return items.joinToString("\n", prefix = "$version\n") { workout ->
             val sets = workout.sets.joinToString(";") { set ->
                 val base = "${set.exerciseId},${set.weightKg},${set.reps}"
                 if (typed) "$base,${set.type.name},${set.rir?.toString().orEmpty()}" else base
@@ -263,7 +270,9 @@ class WorkoutLog(private val storage: WorkoutStorage) {
                 "$id,${info.restSeconds},${encodeWorkoutText(info.note)}"
             }
             val base = "${workout.id}|${workout.finishedAt}|$sets|${encodeWorkoutText(workout.title.orEmpty())}|$details"
-            if (typed) "$base|${encodeWorkoutText(workout.programOccurrenceKey.orEmpty())}" else base
+            val occurrence = if (typed) "|${encodeWorkoutText(workout.programOccurrenceKey.orEmpty())}" else ""
+            val counts = if (counted) workout.plannedWorkingSets.entries.joinToString(";", prefix = "|") { (id, count) -> "$id,$count" } else ""
+            "$base$occurrence$counts"
         }
     }
 
@@ -274,9 +283,10 @@ class WorkoutLog(private val storage: WorkoutStorage) {
             "KUSH1" -> 3
             "KUSH2" -> 5
             "KUSH3" -> 6
+            "KUSH4" -> 7
             else -> throw IllegalArgumentException("Unrecognized workout data format")
         }
-        val typed = fieldCount == 6
+        val typed = fieldCount >= 6
         val seen = mutableSetOf<Long>()
         return lines.drop(1).filter { it.isNotEmpty() }.map { line ->
             val fields = line.split('|')
@@ -298,7 +308,12 @@ class WorkoutLog(private val storage: WorkoutStorage) {
                     p[0] to WorkoutExerciseDetail(decodeWorkoutText(p[2]), p[1].toInt())
                 }
                 val occurrence = if (typed) decodeWorkoutText(fields[5]).ifEmpty { null } else null
-                Workout(id, time, sets, decodeWorkoutText(fields[3]).ifBlank { null }, details, occurrence)
+                val plannedSets = if (fieldCount == 7) fields[6].split(';').filter(String::isNotEmpty).associate { entry ->
+                    val parts = entry.split(',')
+                    require(parts.size == 2 && parts[0].matches(Regex("[a-z0-9-]+")))
+                    parts[0] to parts[1].toInt().also { require(it > 0) }
+                } else emptyMap()
+                Workout(id, time, sets, decodeWorkoutText(fields[3]).ifBlank { null }, details, occurrence, plannedSets)
             }
         }.sortedWith(compareByDescending<Workout> { it.finishedAt }.thenByDescending { it.id })
     }
