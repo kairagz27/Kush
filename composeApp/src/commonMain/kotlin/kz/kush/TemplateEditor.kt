@@ -39,13 +39,15 @@ private data class TemplateFieldRow(
     val exerciseId: String, val low: Int, val high: Int, val startingWeight: Double?,
     val sets: List<TemplateSetRow>, val nextKey: Int = sets.size + 1,
     val removingKeys: Set<Int> = emptySet(),
+    val supersetGroup: Int? = null,
 ) {
     fun plan(): PresetLift? {
         val active = sets.filterNot { it.key in removingKeys }
         val weights = active.map { if (it.kg.isBlank()) null else parseTemplateWeight(it.kg) ?: return null }
         val reps = active.map { if (it.reps.isBlank()) null else it.reps.toIntOrNull()?.takeIf { count -> count in 1..999 } ?: return null }
         return PresetLift(exerciseId, active.size, low, high, startingWeight,
-            setWeightsKg = weights.dropLastWhile { it == null }, setReps = reps.dropLastWhile { it == null })
+            setWeightsKg = weights.dropLastWhile { it == null }, setReps = reps.dropLastWhile { it == null },
+            supersetGroup = supersetGroup)
             .takeIf(::validTemplateLift)
     }
 
@@ -54,7 +56,8 @@ private data class TemplateFieldRow(
 }
 
 private fun PresetLift.fieldRow() = TemplateFieldRow(exerciseId, minReps, maxReps, startingWeightKg,
-    List(sets) { i -> TemplateSetRow(i + 1, setWeightsKg.getOrNull(i)?.let(::displayWeight).orEmpty(), setReps.getOrNull(i)?.toString().orEmpty()) })
+    List(sets) { i -> TemplateSetRow(i + 1, setWeightsKg.getOrNull(i)?.let(::displayWeight).orEmpty(), setReps.getOrNull(i)?.toString().orEmpty()) },
+    supersetGroup = supersetGroup)
 
 @Composable
 internal fun TemplateEditor(
@@ -73,6 +76,7 @@ internal fun TemplateEditor(
     }
     var search by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
+    var editingSupersetId by remember(initial?.id) { mutableStateOf<String?>(null) }
     val deletingIds = remember { mutableStateListOf<String>() }
     LaunchedEffect(editing, presetPicker, family?.id) { scroll.scrollTo(0) }
 
@@ -140,7 +144,8 @@ internal fun TemplateEditor(
             "Set each row’s weight and reps. Empty fields keep their defaults."),
         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    val order = rows.map { it.exerciseId }.filterNot { it in deletingIds }
+    val currentRows = rows.filterNot { it.exerciseId in deletingIds }
+    val order = currentRows.map { it.exerciseId }
     val drag = remember(initial?.id) { ExerciseDrag() }
     fun move(from: String, to: String) { rows = rows.moveExercise(from, to) { it.exerciseId } }
     if (order.size > 1) ExerciseDragHint(lang)
@@ -176,9 +181,26 @@ internal fun TemplateEditor(
                             }
                             TemplateSetTable(lang, row, update = ::update)
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                if (order.size > 1 || row.supersetGroup != null) {
+                                    TextButton(onClick = {
+                                        editingSupersetId = row.exerciseId.takeUnless { it == editingSupersetId }
+                                    }, enabled = !deleting) {
+                                        Text(row.supersetGroup?.let { supersetLabel(lang, it) }
+                                            ?: lang.t("Суперсет", "Суперсет", "Superset"))
+                                    }
+                                }
                                 Spacer(Modifier.weight(1f))
                                 TextButton(onClick = { if (!deleting) deletingIds.add(row.exerciseId) }, enabled = !deleting) {
                                     Text(lang.t("Жою", "Убрать", "Remove"), color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            if (!deleting && editingSupersetId == row.exerciseId) {
+                                val groups = currentRows.mapNotNull { movement -> movement.supersetGroup?.let { group ->
+                                    group to (inventory.firstOrNull { it.id == movement.exerciseId }?.name(lang) ?: movement.exerciseId)
+                                } }.groupBy({ it.first }, { it.second })
+                                SupersetOptions(lang, row.supersetGroup, groups) { group ->
+                                    update { it.copy(supersetGroup = group) }
+                                    editingSupersetId = null
                                 }
                             }
                         }
@@ -211,7 +233,6 @@ internal fun TemplateEditor(
         }
         }
     }
-    val currentRows = rows.filterNot { it.exerciseId in deletingIds }
     val parsed = currentRows.mapNotNull { it.plan() }
     if (parsed.size != currentRows.size) Text(lang.t("Салмақ: 0–2000 кг. Тәсілдер: 1–99. Қайталау: 1–999.",
         "Вес: 0–2000 кг. Подходов: 1–99. Повторов: 1–999.",

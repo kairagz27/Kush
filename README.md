@@ -1,12 +1,14 @@
 # Kush
 
-Kush is a strength-training tracker for Android. Plan your training week, log weights and reps, and review completed sessions and training volume. Your workout data stays on your device.
+Kush is a local-first strength-training tracker built with Kotlin Multiplatform for Android and iPhone. Plan workouts, log weights and reps, and review your progress on your device.
 
 ## What you can do
 
 - Schedule a preset routine or your own template on a repeating weekly plan. Open **Weekly plan** from the home screen or **Library → Programs**.
+- Build a multi-week program with fixed weights or percentages of a training max. Copy weeks, move or skip sessions, or try the six-week example with a deload.
 - Log weight and reps for each set, mark completed sets, and pick up an active workout after reopening the app. Add notes, set rest periods, and reorder exercises by dragging their cards.
-- Review completed workouts, sets, and training volume in **History**. Only checked sets count toward the workout summary and history.
+- Use supersets, warm-ups, drop sets, optional reps in reserve (RIR), and a per-side plate calculator. Only checked sets enter **History**. Working and drop sets count toward volume. Working sets count toward records and load suggestions.
+- Open **Exercise progress** from an exercise to see dated sets, the best working weight, rep records, and estimated 1RM where applicable. Load suggestions use double progression and require explicit approval to change unchecked sets.
 - Search the built-in exercise catalog, filter by muscle group and equipment, and save favorites. Kush includes four preset programs, custom programs and exercises, and offline technique videos on Android.
 - Use the app in English, Kazakh, or Russian, with light and dark themes, an optional local profile, and training goals.
 
@@ -30,7 +32,7 @@ To test recovery after process death, run `adb shell am force-stop kz.kush.previ
 
 ## Android build and tests
 
-The `:composeApp` module uses Kotlin 2.1.21, Compose Multiplatform 1.8.2, Jetpack Compose with Material 3 on Android, and Kotlin coroutines. Local Android storage uses `SharedPreferences`. The Gradle wrapper uses Gradle 8.10.2 and the Android Gradle Plugin is 8.7.3. [Build configuration](composeApp/build.gradle.kts)
+The `:composeApp` module uses Kotlin 2.4.10, Compose Multiplatform 1.8.2, Material 3, and Kotlin coroutines. Android uses `SharedPreferences`. The Gradle wrapper uses Gradle 8.10.2 and the Android Gradle Plugin is 8.7.3. [Build configuration](composeApp/build.gradle.kts)
 
 Install JDK 17 or 21 and Android SDK 35. Open the repository in Android Studio and run the **composeApp** configuration on an emulator or connected device, or use the wrapper from the repository root.
 
@@ -41,22 +43,26 @@ Install JDK 17 or 21 and Android SDK 35. Open the repository in Android Studio a
 
 On Windows, use `.\gradlew.bat` with the same tasks. `installDebug` requires an attached Android device or a running emulator.
 
-`testDebugUnitTest` runs the shared tests as Android JVM unit tests. `desktopTest` runs them on the Desktop JVM. The 64 tests passed on each target and cover draft restoration, repeated completion, failed writes and retries, and compatibility with existing history. [Workout storage regression tests](composeApp/src/commonTest/kotlin/kz/kush/ActiveWorkoutStorageTest.kt)
+`testDebugUnitTest` runs the shared tests as Android JVM unit tests. `desktopTest` runs them on the Desktop JVM. The suite covers workout recovery, repeated completion, legacy data, progression, multi-week scheduling, and workout tools. [Shared tests](composeApp/src/commonTest/kotlin/kz/kush)
 
-- This checkout builds `0.2.10-preview` (version code 30) to `composeApp/build/outputs/apk/debug/composeApp-debug.apk`. Android 8.0 (API 26) or later is required.
+- This checkout builds `0.2.11-preview` (version code 31) to `composeApp/build/outputs/apk/debug/composeApp-debug.apk`. Android 8.0 (API 26) or later is required.
 - Preview uses the application ID `kz.kush.preview`. Keep an existing Preview installation in place to preserve its app data. Android requires its original signing key for an in-place upgrade. Ordinary Kush uses its own application ID, `kz.kush`.
 - The default debug signing key is for local testing. A store release requires a separate signing key.
 
-The project also has Desktop and iOS targets. You can run Desktop with `./gradlew :composeApp:run`. iOS builds require a Mac with Xcode. The Desktop and iOS video players use the provider’s online media.
+## iPhone and continuous integration
+
+GitHub Actions builds the shared Xcode scheme `Kush` on macOS and runs the simulator checks without signing credentials. A separate manual workflow prepares a signed TestFlight upload once the Apple team and GitHub environment are configured. [iPhone beta guide for Windows](docs/ios-beta.md) · [Android and iOS CI](.github/workflows/ci.yml)
+
+You can run Desktop with `./gradlew :composeApp:run`. Desktop and iOS technique videos use online media. The exercise instructions remain available offline.
 
 ## Workout flow in the code
 
 | Step | Where to look |
 | --- | --- |
 | Plan and start a session | [WeeklyPlan.kt](composeApp/src/commonMain/kotlin/kz/kush/WeeklyPlan.kt) defines weekday assignments. [App.kt](composeApp/src/commonMain/kotlin/kz/kush/App.kt) resolves today's routine and starts the session. |
-| Edit and save the draft | [WorkoutSession.kt](composeApp/src/commonMain/kotlin/kz/kush/WorkoutSession.kt) sends set edits and completion changes. [WorkoutDraftStorage.kt](composeApp/src/commonMain/kotlin/kz/kush/WorkoutDraftStorage.kt) encodes the draft and [MainActivity.kt](composeApp/src/androidMain/kotlin/kz/kush/MainActivity.kt) persists it in Android `SharedPreferences`. |
+| Edit and save the draft | [WorkoutSession.kt](composeApp/src/commonMain/kotlin/kz/kush/WorkoutSession.kt) sends set edits and [WorkoutDraftStorage.kt](composeApp/src/commonMain/kotlin/kz/kush/WorkoutDraftStorage.kt) encodes them. Android uses [SharedPreferences](composeApp/src/androidMain/kotlin/kz/kush/MainActivity.kt) and iOS uses an [atomic local file](composeApp/src/iosMain/kotlin/kz/kush/IosTextStore.kt). |
 | Restore the draft | [Domain.kt](composeApp/src/commonMain/kotlin/kz/kush/Domain.kt) loads the saved draft when `WorkoutLog` is created. [App.kt](composeApp/src/commonMain/kotlin/kz/kush/App.kt) uses it to reopen the active workout. |
-| Save and display the completed workout | [Domain.kt](composeApp/src/commonMain/kotlin/kz/kush/Domain.kt) completes the draft through `WorkoutLog.finishDraft`. [MainActivity.kt](composeApp/src/androidMain/kotlin/kz/kush/MainActivity.kt) writes the history entry and clears the draft together. [App.kt](composeApp/src/commonMain/kotlin/kz/kush/App.kt) refreshes **History**. |
+| Save and display the completed workout | [Domain.kt](composeApp/src/commonMain/kotlin/kz/kush/Domain.kt) completes the draft through `WorkoutLog.finishDraft`. The platform storage writes the history entry and clears the draft together. [App.kt](composeApp/src/commonMain/kotlin/kz/kush/App.kt) refreshes **History**. |
 
 ## License
 

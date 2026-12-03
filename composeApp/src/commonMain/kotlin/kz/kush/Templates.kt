@@ -5,7 +5,8 @@ internal fun validTemplateLift(row: PresetLift): Boolean =
         row.minReps in 1..999 && row.maxReps in row.minReps..999 &&
         (row.startingWeightKg == null || validTemplateWeight(row.startingWeightKg)) &&
         row.setWeightsKg.size <= row.sets && row.setWeightsKg.all { it == null || validTemplateWeight(it) } &&
-        row.setReps.size <= row.sets && row.setReps.all { it == null || it in 1..999 }
+        row.setReps.size <= row.sets && row.setReps.all { it == null || it in 1..999 } &&
+        (row.supersetGroup == null || row.supersetGroup > 0)
 
 internal fun validTemplateWeight(kg: Double): Boolean = kg.isFinite() && kg in 0.0..2000.0
 

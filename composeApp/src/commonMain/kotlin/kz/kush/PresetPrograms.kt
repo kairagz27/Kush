@@ -8,6 +8,7 @@ internal data class PresetLift(
     val startingWeightKg: Double? = null,
     val setWeightsKg: List<Double?> = emptyList(),
     val setReps: List<Int?> = emptyList(),
+    val supersetGroup: Int? = null,
 )
 internal data class PresetDay(val id:String, val title:ProgramLabel, val lifts:List<PresetLift>)
 internal data class PresetProgram(val id:String, val title:ProgramLabel, val description: ProgramLabel, val days:List<PresetDay>)

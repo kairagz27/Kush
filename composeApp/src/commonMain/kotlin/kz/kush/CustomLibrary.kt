@@ -19,10 +19,11 @@ internal fun serializeLibrary(entries: List<LibraryEntry>): String = entries.joi
     val plan = e.templateLifts.joinToString(";") {
         val params = "${it.exerciseId},${it.sets},${it.minReps},${it.maxReps}"
         val kg = it.startingWeightKg
-        if (it.setWeightsKg.isNotEmpty() || it.setReps.isNotEmpty()) {
+        if (it.setWeightsKg.isNotEmpty() || it.setReps.isNotEmpty() || it.supersetGroup != null) {
             val weights = it.setWeightsKg.joinToString(":") { value -> value?.toString() ?: "-" }
             val reps = it.setReps.joinToString(":") { value -> value?.toString() ?: "-" }
-            "$params,${kg?.toString().orEmpty()},$weights,$reps"
+            val base = "$params,${kg?.toString().orEmpty()},$weights,$reps"
+            it.supersetGroup?.let { group -> "$base,$group" } ?: base
         } else if (kg == null) params else "$params,$kg"
     }
     val titleToken = when {
@@ -45,7 +46,7 @@ internal fun readLibrary(input: String): List<LibraryEntry> = input.lineSequence
         val items = p[3].split(',').filter { it.isNotBlank() }
         val plan = if (kind != LibraryKind.ROUTINE) emptyList() else p.getOrNull(6).orEmpty().split(';').mapNotNull rowMap@ { raw ->
             val row = raw.split(',')
-            if (row.size !in 4..7) return@rowMap null
+            if (row.size !in 4..8) return@rowMap null
             val sets = row[1].toIntOrNull() ?: return@rowMap null
             val min = row[2].toIntOrNull() ?: return@rowMap null
             val max = row[3].toIntOrNull() ?: return@rowMap null
@@ -54,7 +55,8 @@ internal fun readLibrary(input: String): List<LibraryEntry> = input.lineSequence
             }
             val weights = decodeSetOverrides(row.getOrNull(5), sets, ::parseTemplateWeight)
             val reps = decodeSetOverrides(row.getOrNull(6), sets) { it.toIntOrNull()?.takeIf { n -> n in 1..999 } }
-            PresetLift(row[0], sets, min, max, defaultWeight, weights, reps).takeIf(::validTemplateLift)
+            val superset = row.getOrNull(7)?.toIntOrNull()?.takeIf { it > 0 }
+            PresetLift(row[0], sets, min, max, defaultWeight, weights, reps, superset).takeIf(::validTemplateLift)
         }.distinctBy { it.exerciseId }
         val storedTitle = p.getOrNull(7)?.takeIf { kind == LibraryKind.ROUTINE && it.isNotBlank() }
         val titleRef = readPresetTitleRef(storedTitle)

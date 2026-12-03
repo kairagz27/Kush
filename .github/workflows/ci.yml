@@ -1,0 +1,168 @@
+name: Android and iOS CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android build and JVM tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android API 35
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+      - name: Assemble debug APK and run tests
+        shell: bash
+        run: |
+          build_log="$RUNNER_TEMP/kush-android-build.log"
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon --stacktrace :composeApp:assembleDebug :composeApp:testDebugUnitTest :composeApp:desktopTest 2>&1 | tee "$build_log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'Received status code (429|502|503|504)' "$build_log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 20))"
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: android-ci
+          path: |
+            composeApp/build/outputs/apk/debug/*.apk
+            composeApp/build/test-results/testDebugUnitTest/*.xml
+            composeApp/build/test-results/desktopTest/*.xml
+            ${{ runner.temp }}/kush-android-build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ios:
+    name: iPhone Simulator and native tests
+    runs-on: macos-26
+    timeout-minutes: 55
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      IOS_SIM_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-4
+      IOS_SIM_DEVICE: com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify Xcode and boot iPhone Simulator
+        shell: bash
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          simulator_id="$(xcrun simctl create 'Kush CI' "$IOS_SIM_DEVICE" "$IOS_SIM_RUNTIME")"
+          echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$simulator_id"
+          xcrun simctl bootstatus "$simulator_id" -b
+      - name: Build Kush for the iPhone Simulator
+        id: ios_build
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/kush-ci"
+          xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
+            -resultBundlePath "$RUNNER_TEMP/kush-ci/Build.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build | tee "$RUNNER_TEMP/kush-ci/xcodebuild.log"
+      - name: Launch Kush and capture startup
+        id: ios_launch
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/kush-build/Build/Products/Debug-iphonesimulator/Kush.app"
+          logs="$RUNNER_TEMP/kush-ci"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CADisableMinimumFrameDurationOnPhone' "$app/Info.plist")" = true
+          test -f "$app/PrivacyInfo.xcprivacy"
+          codesign --verify --deep --strict "$app"
+          xcrun simctl install "$SIMULATOR_ID" "$app"
+          launch="$(xcrun simctl launch --stdout="$logs/Kush.stdout.log" --stderr="$logs/Kush.stderr.log" "$SIMULATOR_ID" "$bundle_id")"
+          echo "$launch"
+          pid="${launch##*: }"
+          [[ "$pid" =~ ^[0-9]+$ ]]
+          sleep 5
+          xcrun simctl io "$SIMULATOR_ID" screenshot "$logs/launch.png"
+          if ! ps -p "$pid" -o pid=; then
+            echo "::error::Kush exited during Simulator startup (PID $pid)"
+            exit 1
+          fi
+      - name: Diagnose iPhone Simulator startup
+        if: failure() && steps.ios_launch.outcome == 'failure'
+        shell: bash
+        run: |
+          logs="$RUNNER_TEMP/kush-ci"
+          xcrun simctl spawn "$SIMULATOR_ID" log show --last 5m --style compact \
+            --predicate 'process == "Kush" OR eventMessage CONTAINS[c] "kz.kush"' \
+            > "$logs/simulator-system.log" 2>&1 || true
+          for directory in "$HOME/Library/Logs/DiagnosticReports" \
+            "$HOME/Library/Developer/CoreSimulator/Devices/$SIMULATOR_ID/data/Library/Logs/CrashReporter"; do
+            if [[ -d "$directory" ]]; then
+              find "$directory" -type f -mmin -15 \( -name 'Kush*.ips' -o -name 'Kush*.crash' \) -exec cp {} "$logs/" \;
+            fi
+          done
+          for file in "$logs/Kush.stdout.log" "$logs/Kush.stderr.log" "$logs/simulator-system.log"; do
+            if [[ -f "$file" ]]; then
+              echo "::group::$(basename "$file")"
+              tail -100 "$file"
+              echo "::endgroup::"
+            fi
+          done
+      - name: Preserve iPhone startup diagnostics
+        if: failure() && steps.ios_launch.outcome == 'failure'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ios-startup-failure
+          path: |
+            ${{ runner.temp }}/kush-ci/*.log
+            ${{ runner.temp }}/kush-ci/*.ips
+            ${{ runner.temp }}/kush-ci/*.crash
+            ${{ runner.temp }}/kush-ci/launch.png
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Run shared Kotlin/Native tests
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
+        run: ./gradlew --no-daemon --stacktrace :composeApp:iosSimulatorArm64Test --device "$SIMULATOR_ID"
+      - name: Exercise the workout and restart flow
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
+            -resultBundlePath "$RUNNER_TEMP/kush-ci/Workout.xcresult" -parallel-testing-enabled NO \
+            -only-testing:KushUITests ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= test | tee "$RUNNER_TEMP/kush-ci/xctest.log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ios-simulator-ci
+          path: |
+            ${{ runner.temp }}/kush-ci
+            composeApp/build/test-results/iosSimulatorArm64Test/*.xml
+          if-no-files-found: ignore
+          retention-days: 7

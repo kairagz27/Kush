@@ -25,7 +25,7 @@ internal fun computeProfileMetrics(history: List<Workout>, now: Long): ProfileMe
     var total = ProfileTotals()
     val first = now / DayMs - 6
     for (workout in history.filter { it.finishedAt in 0..now && it.sets.isNotEmpty() }.distinctBy { it.id }) {
-        val volume = workout.sets.sumOf { it.weightKg * it.reps }
+        val volume = workout.sets.sumOf { it.trainingVolumeKg }
         fun ProfileTotals.add() = ProfileTotals(volume = this.volume + volume, workouts = workouts + 1, sets = sets + workout.sets.size)
         total = total.add()
         val index = workout.finishedAt / DayMs - first
