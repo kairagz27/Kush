@@ -1,0 +1,56 @@
+name: Android Preview signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-preview-signing
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Sign Android Preview
+    if: github.repository == 'kairagz27/Kush' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: android-preview
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android API 35
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+      - name: Build with the protected Preview keystore
+        shell: bash
+        env:
+          KUSH_PREVIEW_KEYSTORE_BASE64: ${{ secrets.KUSH_PREVIEW_KEYSTORE_BASE64 }}
+          KUSH_PREVIEW_STORE_PASSWORD: ${{ secrets.KUSH_PREVIEW_STORE_PASSWORD }}
+          KUSH_PREVIEW_KEY_ALIAS: ${{ secrets.KUSH_PREVIEW_KEY_ALIAS }}
+          KUSH_PREVIEW_KEY_PASSWORD: ${{ secrets.KUSH_PREVIEW_KEY_PASSWORD }}
+          KUSH_PREVIEW_CERT_SHA256: ${{ vars.KUSH_PREVIEW_CERT_SHA256 }}
+        run: |
+          : "${KUSH_PREVIEW_KEYSTORE_BASE64:?Configure the protected Preview keystore}"
+          : "${KUSH_PREVIEW_CERT_SHA256:?Configure the trusted certificate fingerprint}"
+          umask 077
+          KUSH_PREVIEW_KEYSTORE="$(mktemp "$RUNNER_TEMP/kush-preview.XXXXXXXX")"
+          export KUSH_PREVIEW_KEYSTORE
+          trap 'rm -f "$KUSH_PREVIEW_KEYSTORE"' EXIT
+          printf '%s' "$KUSH_PREVIEW_KEYSTORE_BASE64" | base64 --decode > "$KUSH_PREVIEW_KEYSTORE"
+          unset KUSH_PREVIEW_KEYSTORE_BASE64
+          ./gradlew --no-daemon :composeApp:assembleRelease
+          bash tools/ci/android-preview-artifact.sh signed
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: android-preview-signed-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kush-android-preview/*
+          if-no-files-found: error
+          retention-days: 30

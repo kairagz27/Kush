@@ -192,12 +192,22 @@ interface WorkoutStorage {
 }
 
 class WorkoutLog(private val storage: WorkoutStorage) {
+    private data class StoredHistory(val workouts: List<Workout>, val lastId: Long)
+
     private val draftStorage = storage as? ActiveWorkoutStorage
-    private var workouts = decode(storage.load())
+    private var published = decode(storage.load())
+    private val workouts get() = published.workouts
     val history: List<Workout> get() = workouts.map { it.copy(sets = it.sets.toList()) }
 
     internal var activeDraft = readWorkoutDraft(draftStorage?.loadDraft())
         private set
+
+    internal fun reloadFromStorage() {
+        val nextHistory = decode(storage.load())
+        val nextDraft = readWorkoutDraft(draftStorage?.loadDraft())
+        published = nextHistory
+        activeDraft = nextDraft
+    }
 
     internal fun saveDraft(draft: WorkoutDraft?) {
         if (draft == activeDraft) return
@@ -224,22 +234,50 @@ class WorkoutLog(private val storage: WorkoutStorage) {
     internal fun finish(sets: List<LiftSet>, now: Long, title: String?, details: Map<String, WorkoutExerciseDetail>): Workout =
         finish(sets, now, title, details, null, emptyMap(), storage::save)
 
+    internal fun updateWorkout(id: Long, title: String?, finishedAt: Long, sets: List<LiftSet>): Workout? {
+        val original = workouts.firstOrNull { it.id == id } ?: return null
+        require(finishedAt >= 0 && sets.isNotEmpty())
+        require(title == null || title.length <= 100)
+        val exerciseIds = sets.mapTo(mutableSetOf()) { it.exerciseId }
+        val updated = original.copy(
+            finishedAt = finishedAt,
+            title = title?.trim()?.takeIf(String::isNotEmpty),
+            sets = sets.toList(),
+            exerciseDetails = original.exerciseDetails.filterKeys { it in exerciseIds },
+        )
+        if (updated != original) {
+            val next = workouts.map { if (it.id == id) updated else it }
+            saveHistory(next, published.lastId, storage::save)
+        }
+        return updated
+    }
+
+    internal fun deleteWorkout(id: Long): Boolean {
+        val next = workouts.filterNot { it.id == id }
+        if (next.size == workouts.size) return false
+        saveHistory(next, published.lastId, storage::save)
+        return true
+    }
+
     private fun finish(
         sets: List<LiftSet>, now: Long, title: String?, details: Map<String, WorkoutExerciseDetail>,
         programOccurrenceKey: String?, plannedWorkingSets: Map<String, Int>, save: (String) -> Unit,
     ): Workout {
         require(now >= 0)
         require(sets.isNotEmpty())
-        val lastId = workouts.maxOfOrNull { it.id } ?: 0L
-        check(lastId < Long.MAX_VALUE)
+        check(published.lastId < Long.MAX_VALUE)
         val ids = sets.map { it.exerciseId }.toSet()
         require(details.keys.all(ids::contains))
-        val workout = Workout(lastId + 1L, now, sets.toList(), title?.take(100), details.toMap(), programOccurrenceKey, plannedWorkingSets)
-        val next = (workouts + workout).sortedWith(compareByDescending<Workout> { it.finishedAt }.thenByDescending { it.id })
-        // Do not report success in memory when durable storage has failed.
-        save(encode(next))
-        workouts = next
+        val workout = Workout(published.lastId + 1L, now, sets.toList(), title?.take(100), details.toMap(),
+            programOccurrenceKey, plannedWorkingSets)
+        saveHistory(workouts + workout, workout.id, save)
         return workout.copy(sets = workout.sets.toList())
+    }
+
+    private fun saveHistory(items: List<Workout>, lastId: Long, save: (String) -> Unit) {
+        val ordered = items.sortedWith(compareByDescending<Workout> { it.finishedAt }.thenByDescending { it.id })
+        save(encode(ordered, lastId))
+        published = StoredHistory(ordered, lastId)
     }
 
     fun challengeProgress(sinceMillis: Long, untilMillis: Long, goal: Int): Int {
@@ -252,11 +290,13 @@ class WorkoutLog(private val storage: WorkoutStorage) {
         .filter { it.exerciseId == exerciseId && it.type == SetType.WORKING }
         .maxWithOrNull(compareBy<LiftSet> { it.weightKg }.thenBy { it.reps })
 
-    private fun encode(items: List<Workout>): String {
-        val counted = items.any { it.plannedWorkingSets.isNotEmpty() }
+    private fun encode(items: List<Workout>, lastId: Long): String {
+        val keepLastId = lastId > (items.maxOfOrNull { it.id } ?: 0L)
+        val counted = keepLastId || items.any { it.plannedWorkingSets.isNotEmpty() }
         val typed = counted || items.any { workout -> workout.programOccurrenceKey != null ||
             workout.sets.any { it.type != SetType.WORKING || it.rir != null } }
         val version = when {
+            keepLastId -> "KUSH5|$lastId"
             counted -> "KUSH4"
             typed -> "KUSH3"
             else -> "KUSH2"
@@ -276,19 +316,27 @@ class WorkoutLog(private val storage: WorkoutStorage) {
         }
     }
 
-    private fun decode(blob: String?): List<Workout> {
-        if (blob.isNullOrEmpty()) return emptyList()
+    private fun decode(blob: String?): StoredHistory {
+        if (blob.isNullOrEmpty()) return StoredHistory(emptyList(), 0L)
         val lines = blob.lines()
-        val fieldCount = when (lines.first()) {
+        val header = lines.first().split('|')
+        val fieldCount = when (header.first()) {
             "KUSH1" -> 3
             "KUSH2" -> 5
             "KUSH3" -> 6
-            "KUSH4" -> 7
+            "KUSH4", "KUSH5" -> 7
             else -> throw IllegalArgumentException("Unrecognized workout data format")
+        }
+        val lastId = if (header.first() == "KUSH5") {
+            require(header.size == 2)
+            header[1].toLong().also { require(it > 0L) }
+        } else {
+            require(header.size == 1)
+            null
         }
         val typed = fieldCount >= 6
         val seen = mutableSetOf<Long>()
-        return lines.drop(1).filter { it.isNotEmpty() }.map { line ->
+        val decoded = lines.drop(1).filter { it.isNotEmpty() }.map { line ->
             val fields = line.split('|')
             require(fields.size == fieldCount)
             val id = fields[0].toLong()
@@ -316,5 +364,8 @@ class WorkoutLog(private val storage: WorkoutStorage) {
                 Workout(id, time, sets, decodeWorkoutText(fields[3]).ifBlank { null }, details, occurrence, plannedSets)
             }
         }.sortedWith(compareByDescending<Workout> { it.finishedAt }.thenByDescending { it.id })
+        val highestId = decoded.maxOfOrNull { it.id } ?: 0L
+        require(lastId == null || lastId >= highestId)
+        return StoredHistory(decoded, lastId ?: highestId)
     }
 }

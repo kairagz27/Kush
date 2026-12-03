@@ -236,6 +236,8 @@ fun App(
     initialShazm: String = "",
     onShazmChanged: (String) -> Unit = {},
 ) {
+    val backupPlatform = LocalBackupPlatform.current
+    var backupOpen by rememberSaveable { mutableStateOf(false) }
     var localProfile by remember { mutableStateOf(readLocalProfile(initialProfile)) }
     var customChallenges by remember { mutableStateOf(readCustomChallenges(initialChallenges)) }
     var profilePageOpen by rememberSaveable { mutableStateOf(false) }
@@ -458,6 +460,7 @@ fun App(
                     { chosen -> lang = chosen; onLanguageChanged(chosen) },
                     { chosen -> dark = chosen; onDarkChanged(chosen) },
                     openProfile = { scope.launch { drawer.close(); profilePageOpen = true } },
+                    openBackup = backupPlatform?.let { { scope.launch { drawer.close(); backupOpen = true } } },
                     shazmEnabled = shazm.enabled == true,
                     onToggleShazm = { enabled ->
                         if (saveShazm(shazm.copy(enabled = enabled)) && !enabled) shazmOpen = false
@@ -526,6 +529,8 @@ fun App(
                             },
                             progressionContent = { movement, save -> WorkoutProgressionPanel(lang, movement, history, save) },
                             openShazm = if (shazm.enabled == true) ({ shazmOpen = true }) else null,
+                            previousSets = log::lastSets,
+                            openHistory = { screen = Screen.HISTORY },
                         ) else LazyColumn(
                             modifier = Modifier.collapseTitleOnScroll(homeTitleCollapse),
                             contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -646,7 +651,10 @@ fun App(
                             }
                         }
                     }
-                    Screen.HISTORY -> HistoryPage(lang, history, log, now(), inventory)
+                    Screen.HISTORY -> HistoryPage(lang, history, log, now(), inventory, localUtcOffsetMillis) {
+                        history = log.history
+                        lastFinished = lastFinished?.let { recent -> history.firstOrNull { it.id == recent.id } }
+                    }
                     Screen.CHALLENGE -> ChallengePage(lang, log, history, customChallenges, now) { goal ->
                         if (customChallenges.none { it.id == goal.id }) {
                             val updated = customChallenges + goal
@@ -686,6 +694,28 @@ fun App(
                         saved
                     })
             }
+        }
+        if (backupOpen && backupPlatform != null) {
+            BackupDataSheet(lang, now, backupPlatform, restore = { backup ->
+                try {
+                    backupPlatform.data.restore(backup)
+                    log.reloadFromStorage()
+                    history = log.history
+                    session = log.activeDraft
+                    activeRest = null
+                    lastFinished = null
+                    error = false
+                    shazmOpen = false
+                    val imported = backup.data
+                    libraryRecords = readLibrary(imported.library)
+                    weeklyPlan = readWeeklyPlan(imported.weeklyPlan, libraryRecords)
+                    trainingPrograms = readTrainingPrograms(imported.programs)
+                    customChallenges = readCustomChallenges(imported.challenges)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }, close = { backupOpen = false })
         }
         if (weeklyPlanOpen && !routineEditorOpen) {
             WeeklyPlanSheet(lang, weeklyPlan, today, libraryRecords, editingPlanDay, { editingPlanDay = it },
@@ -973,6 +1003,7 @@ private fun AppHeader(
 private fun SettingsDrawer(
     lang: Language, dark: Boolean, profileName: String?, close: () -> Unit,
     language: (Language) -> Unit, theme: (Boolean) -> Unit, openProfile: () -> Unit,
+    openBackup: (() -> Unit)?,
     shazmEnabled: Boolean, onToggleShazm: (Boolean) -> Unit,
 ) {
     var section by remember { mutableStateOf(0) }
@@ -991,6 +1022,7 @@ private fun SettingsDrawer(
                 IconButton(onClick = close, modifier = Modifier.semantics { contentDescription = closeLabel }) { Text("×", fontSize = 24.sp) }
             }
             Text(lang.t("Баптаулар", "Настройки", "Settings"), fontFamily = KushHeadingFont, fontWeight = FontWeight.Normal, fontSize = 25.sp)
+            BuildIdentityBadge(lang)
             Surface(
                 onClick = openProfile, shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1001,6 +1033,17 @@ private fun SettingsDrawer(
                         Text(profileName ?: lang.t("Аты мен мақсаты", "Имя и цель", "Name and goal"),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
                     }
+                    Text("›", fontSize = 21.sp, color = Muted)
+                }
+            }
+            if (openBackup != null) Surface(
+                onClick = openBackup,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(dataSettingsLabel(lang), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     Text("›", fontSize = 21.sp, color = Muted)
                 }
             }
@@ -1101,7 +1144,11 @@ private fun ExercisePage(
 }
 
 @Composable
-private fun HistoryPage(lang: Language, history: List<Workout>, log: WorkoutLog, now: Long, inventory: List<Exercise>) {
+private fun HistoryPage(
+    lang: Language, history: List<Workout>, log: WorkoutLog, now: Long, inventory: List<Exercise>,
+    utcOffsetMillis: (Long) -> Int, changed: () -> Unit,
+) {
+    var editingId by remember { mutableStateOf<Long?>(null) }
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             PageHeading(
@@ -1138,7 +1185,39 @@ private fun HistoryPage(lang: Language, history: List<Workout>, log: WorkoutLog,
                             "Rest: ${entry.restSeconds} s"), color = Muted, fontSize = 12.sp)
                     }
                 }
+                TextButton(onClick = { editingId = w.id }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(lang.t("Жаттығуды өңдеу", "Редактировать тренировку", "Edit workout"))
+                }
             }
+        }
+    }
+    history.firstOrNull { it.id == editingId }?.let { workout ->
+        key(workout.id) {
+            WorkoutHistoryEditor(
+                lang, workout, inventory, now, utcOffsetMillis, close = { editingId = null },
+                save = { title, finishedAt, sets ->
+                    try {
+                        if (log.updateWorkout(workout.id, title, finishedAt, sets) == null) false
+                        else {
+                            changed()
+                            true
+                        }
+                    } catch (_: Exception) {
+                        false
+                    }
+                },
+                delete = {
+                    try {
+                        if (!log.deleteWorkout(workout.id)) false
+                        else {
+                            changed()
+                            true
+                        }
+                    } catch (_: Exception) {
+                        false
+                    }
+                },
+            )
         }
     }
 }

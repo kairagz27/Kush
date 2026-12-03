@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,12 +44,19 @@ jobs:
             fi
             sleep "$((attempt * 20))"
           done
+      - name: Verify and name the CI debug APK
+        run: bash tools/ci/android-preview-artifact.sh debug
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: android-preview-ci-debug-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kush-android-preview/*
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
           name: android-ci
           path: |
-            composeApp/build/outputs/apk/debug/*.apk
             composeApp/build/test-results/testDebugUnitTest/*.xml
             composeApp/build/test-results/desktopTest/*.xml
             ${{ runner.temp }}/kush-android-build.log
@@ -155,8 +162,35 @@ jobs:
           xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
             -resultBundlePath "$RUNNER_TEMP/kush-ci/Workout.xcresult" -parallel-testing-enabled NO \
-            -only-testing:KushUITests ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+            -only-testing:KushUITests/WorkoutFlowTests ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= test | tee "$RUNNER_TEMP/kush-ci/xctest.log"
+      - name: Transfer a real Android backup through the iPhone app
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS=KUSH_BACKUP_TRANSFER_TESTING build-for-testing \
+            | tee "$RUNNER_TEMP/kush-ci/backup-build.log"
+          app="$RUNNER_TEMP/kush-build/Build/Products/Debug-iphonesimulator/Kush.app"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          xcrun simctl uninstall "$SIMULATOR_ID" "$bundle_id"
+          xcrun simctl install "$SIMULATOR_ID" "$app"
+          container="$(xcrun simctl get_app_container "$SIMULATOR_ID" "$bundle_id" data)"
+          mkdir -p "$container/Documents"
+          cp tools/ci/fixtures/Kush-Android-transfer.kushbackup "$container/Documents/"
+          xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
+            -resultBundlePath "$RUNNER_TEMP/kush-ci/Backup.xcresult" -parallel-testing-enabled NO \
+            -only-testing:KushUITests/BackupTransferTests test-without-building \
+            | tee "$RUNNER_TEMP/kush-ci/backup-xctest.log"
+          container="$(xcrun simctl get_app_container "$SIMULATOR_ID" "$bundle_id" data)"
+          export_file="$(find "$container/Documents" -maxdepth 1 -name 'Kush-*.kushbackup' \
+            ! -name 'Kush-Android-transfer.kushbackup' -print -quit)"
+          test -s "$export_file"
+          cp "$export_file" "$RUNNER_TEMP/kush-ci/Kush-iPhone-transfer.kushbackup"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
@@ -166,3 +200,26 @@ jobs:
             composeApp/build/test-results/iosSimulatorArm64Test/*.xml
           if-no-files-found: ignore
           retention-days: 7
+
+  ios-device:
+    name: iPhone device IPA for SideStore
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build unsigned iPhone app and verify the IPA
+        run: bash tools/ci/ios-sidestore.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ios-sidestore-unsigned-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kush-sidestore/output/*
+          if-no-files-found: error
+          retention-days: 14

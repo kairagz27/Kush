@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,6 +50,8 @@ internal fun WorkoutSessionPage(
     addedExerciseMotionId: String? = null, onAddedExerciseAnimated: (String) -> Unit = {},
     progressionContent: @Composable (DraftExercise, (DraftExercise) -> Boolean) -> Unit = { _, _ -> },
     openShazm: (() -> Unit)? = null,
+    previousSets: (String) -> List<LiftSet>,
+    openHistory: () -> Unit,
 ) {
     val completed = draft.completedSets
     var restExerciseId by remember { mutableStateOf<String?>(null) }
@@ -104,7 +107,12 @@ internal fun WorkoutSessionPage(
                             WorkoutMetric(lang.t("Тәсілдер", "Подходы", "Sets"), completed.size.toString(), Modifier.weight(1f))
                         }
                         Text(trainingVolumePolicy(lang), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                        TextButton(onClick = { plateTarget = "" }) { Text(plateCalculatorTitle(lang)) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { plateTarget = "" }) { Text(plateCalculatorTitle(lang)) }
+                            TextButton(onClick = openHistory, modifier = Modifier.testTag("history-from-workout")) {
+                                Text(lang.t("Тарих", "История", "History"))
+                            }
+                        }
                         if (openShazm != null) TextButton(onClick = openShazm) {
                             Text(lang.t("Shazm · Бүгінгі кеңес", "Shazm · Совет на сегодня", "Shazm · Today's advice"))
                         }
@@ -139,6 +147,7 @@ internal fun WorkoutSessionPage(
                     ) {
                         WorkoutExerciseCard(
                             lang, movement, reorderable = order.size > 1, onChange = ::update,
+                            previousSets = previousSets(exerciseId),
                             onToggle = { row ->
                                 val before = currentDraft
                                 val current = before.exercises.firstOrNull { it.exercise.id == exerciseId }
@@ -284,6 +293,7 @@ private fun WorkoutExerciseCard(
     lang: Language, movement: DraftExercise, reorderable: Boolean, onChange: (DraftExercise) -> Boolean, onToggle: (DraftSet) -> Unit,
     activeRest: Long, restSettings: () -> Unit, exerciseActions: () -> Unit, setActions: (Int) -> Unit,
     progressionContent: @Composable (DraftExercise, (DraftExercise) -> Boolean) -> Unit,
+    previousSets: List<LiftSet>,
 ) {
     val s = MaterialTheme.colorScheme
     WorkoutCard {
@@ -352,16 +362,16 @@ private fun WorkoutExerciseCard(
                         }
                     }
                     val workingIndex = if (row.type == SetType.WORKING) movement.rows.take(index).count { it.type == SetType.WORKING } else -1
-                    val prior = movement.previous.getOrNull(workingIndex)
+                    val prior = previousSets.getOrNull(workingIndex)
                     val previous = prior?.let { "${displayWeight(it.weightKg)} × ${it.reps}" } ?: "—"
                     Text(previous, Modifier.weight(1.55f), textAlign = TextAlign.Center, color = s.onSurfaceVariant,
                         fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     SessionNumber(row.weight, lang.t("Салмақ, тәсіл ${index + 1}", "Вес, подход ${index + 1}", "Weight, set ${index + 1}"),
-                        KeyboardType.Decimal, Modifier.weight(1.15f), isLive && !row.checked) {
+                        KeyboardType.Decimal, Modifier.weight(1.15f).testTag("workout-${movement.exercise.id}-${row.key}-weight"), isLive && !row.checked) {
                         if (it.length <= 8) onChange(movement.update(row.copy(weight = it)))
                     }
                     SessionNumber(row.reps, lang.t("Қайталау, тәсіл ${index + 1}", "Повторы, подход ${index + 1}", "Reps, set ${index + 1}"),
-                        KeyboardType.Number, Modifier.weight(1.15f), isLive && !row.checked) {
+                        KeyboardType.Number, Modifier.weight(1.15f).testTag("workout-${movement.exercise.id}-${row.key}-reps"), isLive && !row.checked) {
                         if (it.length <= 4) onChange(movement.update(row.copy(reps = it)))
                     }
                     val label = if (row.checked) lang.t("Тәсіл ${index + 1} белгісін алып тастау", "Снять отметку: подход ${index + 1}", "Uncheck set ${index + 1}")
@@ -371,7 +381,7 @@ private fun WorkoutExerciseCard(
                         onClick = { onToggle(row) }, enabled = enabled, shape = RoundedCornerShape(11.dp),
                         color = if (row.checked) s.primary else s.surfaceVariant,
                         contentColor = if (row.checked) s.onPrimary else s.onSurface,
-                        modifier = Modifier.size(44.dp).semantics {
+                        modifier = Modifier.size(44.dp).testTag("workout-${movement.exercise.id}-${row.key}-check").semantics {
                             contentDescription = label
                             stateDescription = if (row.checked) lang.t("Аяқталды", "Записан", "Logged") else lang.t("Белгісіз", "Не записан", "Not logged")
                         },

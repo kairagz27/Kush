@@ -9,6 +9,8 @@ Kush is a local-first strength-training tracker built with Kotlin Multiplatform 
 - Log weight and reps for each set, mark completed sets, and pick up an active workout after reopening the app. Add notes, set rest periods, and reorder exercises by dragging their cards.
 - Use supersets, warm-ups, drop sets, optional reps in reserve (RIR), and a per-side plate calculator. Only checked sets enter **History**. Working and drop sets count toward volume. Working sets count toward records and load suggestions.
 - Open **Exercise progress** from an exercise to see dated sets, the best working weight, rep records, and estimated 1RM where applicable. Load suggestions use double progression and require explicit approval to change unchecked sets.
+- Correct a completed workout from **History**. Export and restore training data from **Settings → Data** using the system file picker.
+- Use the optional Shazm check-in to review suggestions based on your own training log.
 - Search the built-in exercise catalog, filter by muscle group and equipment, and save favorites. Kush includes four preset programs, custom programs and exercises, and offline technique videos on Android.
 - Use the app in English, Kazakh, or Russian, with light and dark themes, an optional local profile, and training goals.
 
@@ -45,13 +47,13 @@ On Windows, use `.\gradlew.bat` with the same tasks. `installDebug` requires an 
 
 `testDebugUnitTest` runs the shared tests as Android JVM unit tests. `desktopTest` runs them on the Desktop JVM. The suite covers workout recovery, repeated completion, legacy data, progression, multi-week scheduling, and workout tools. [Shared tests](composeApp/src/commonTest/kotlin/kz/kush)
 
-- This checkout builds `0.2.11-preview` (version code 31) to `composeApp/build/outputs/apk/debug/composeApp-debug.apk`. Android 8.0 (API 26) or later is required.
+- This checkout builds `0.2.12-preview` (version code 32) to `composeApp/build/outputs/apk/debug/composeApp-debug.apk`. Android 8.0 (API 26) or later is required. [Closed beta builds and installation](docs/closed-beta-builds.md)
 - Preview uses the application ID `kz.kush.preview`. Keep an existing Preview installation in place to preserve its app data. Android requires its original signing key for an in-place upgrade. Ordinary Kush uses its own application ID, `kz.kush`.
 - The default debug signing key is for local testing. A store release requires a separate signing key.
 
 ## iPhone and continuous integration
 
-GitHub Actions builds the shared Xcode scheme `Kush` on macOS and runs the simulator checks without signing credentials. A separate manual workflow prepares a signed TestFlight upload once the Apple team and GitHub environment are configured. [iPhone beta guide for Windows](docs/ios-beta.md) · [Android and iOS CI](.github/workflows/ci.yml)
+GitHub Actions builds the shared Xcode scheme `Kush` on macOS, runs simulator checks, and exports an unsigned iPhone device IPA for the SideStore pilot. A separate manual workflow prepares a signed TestFlight upload once the Apple team and GitHub environment are configured. [Closed beta installation](docs/closed-beta-builds.md) · [Gym pilot checklist](docs/gym-pilot.md) · [TestFlight guide for Windows](docs/ios-beta.md) · [Android and iOS CI](.github/workflows/ci.yml)
 
 You can run Desktop with `./gradlew :composeApp:run`. Desktop and iOS technique videos use online media. The exercise instructions remain available offline.
 
