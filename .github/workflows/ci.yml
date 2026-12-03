@@ -166,3 +166,26 @@ jobs:
             composeApp/build/test-results/iosSimulatorArm64Test/*.xml
           if-no-files-found: ignore
           retention-days: 7
+
+  ios-device:
+    name: iPhone device IPA for SideStore
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build unsigned iPhone app and verify the IPA
+        run: bash tools/ci/ios-sidestore.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ios-sidestore-unsigned-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kush-sidestore/output/*
+          if-no-files-found: error
+          retention-days: 14
