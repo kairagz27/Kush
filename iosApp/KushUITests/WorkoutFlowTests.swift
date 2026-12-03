@@ -15,10 +15,12 @@ final class WorkoutFlowTests: XCTestCase {
         tap("Done", in: app)
         tap("Start planned workout", in: app)
 
-        replaceText(in: visible("Weight, set 1", in: app), with: "60")
-        replaceText(in: visible("Reps, set 1", in: app), with: "8")
+        enter("60", in: visible("Weight, set 1", in: app))
+        // The first squat set is prefilled with six reps by Full Body A.
+        enter("8", in: visible("Reps, set 1", in: app), replacingCharacters: 1)
         tap("Check set 1", in: app)
         _ = visible("Uncheck set 1", in: app)
+        _ = visible("480 kg", in: app, towardsTop: true)
 
         XCUIDevice.shared.press(.home)
         app.activate()
@@ -28,11 +30,13 @@ final class WorkoutFlowTests: XCTestCase {
         app.launch()
         _ = visible("Full Body A", in: app)
         _ = visible("Uncheck set 1", in: app)
+        _ = visible("480 kg", in: app, towardsTop: true)
 
         visible("Finish", in: app).doubleTap()
         tap("History", in: app)
         _ = visible("Workouts saved: 1", in: app)
         _ = visible("Full Body A", in: app)
+        _ = visible("Barbell squat", in: app)
         _ = visible("60 × 8", in: app)
 
         app.terminate()
@@ -43,11 +47,10 @@ final class WorkoutFlowTests: XCTestCase {
     }
 
     @MainActor
-    private func replaceText(in field: XCUIElement, with value: String) {
-        field.tap()
-        let oldValue = (field.value as? String) ?? ""
-        if !oldValue.isEmpty && oldValue.allSatisfy(\.isNumber) {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: oldValue.count))
+    private func enter(_ value: String, in field: XCUIElement, replacingCharacters: Int = 0) {
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        if replacingCharacters > 0 {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: replacingCharacters))
         }
         field.typeText(value)
     }
@@ -58,7 +61,12 @@ final class WorkoutFlowTests: XCTestCase {
     }
 
     @MainActor
-    private func visible(_ label: String, in app: XCUIApplication, partial: Bool = false) -> XCUIElement {
+    private func visible(
+        _ label: String,
+        in app: XCUIApplication,
+        partial: Bool = false,
+        towardsTop: Bool = false
+    ) -> XCUIElement {
         let predicate = partial
             ? NSPredicate(format: "label CONTAINS %@", label)
             : NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", label, label + ",", label + "\n")
@@ -68,7 +76,11 @@ final class WorkoutFlowTests: XCTestCase {
             if let match = matches.allElementsBoundByIndex.first(where: \.isHittable) {
                 return match
             }
-            app.swipeUp()
+            if towardsTop {
+                app.swipeDown()
+            } else {
+                app.swipeUp()
+            }
         }
         XCTFail("Missing visible element '\(label)'. \(app.debugDescription)")
         return matches.firstMatch
