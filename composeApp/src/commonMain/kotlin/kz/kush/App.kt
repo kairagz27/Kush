@@ -374,6 +374,8 @@ fun App(
             programOccurrenceKey = occurrenceKey,
         )
         if (!saveSession(sessionDraft)) return false
+        if (shazm.enabled == true && shazm.days[trainingDay]?.answers?.readiness == Readiness.READY &&
+            shazmChanges(sessionDraft, history, Readiness.READY).isNotEmpty()) shazmOpen = true
         addedExerciseMotionId = null
         customRoutine = null; presetDay = null; presetProgram = null; customProgram = null
         activeRest = null; lastFinished = null

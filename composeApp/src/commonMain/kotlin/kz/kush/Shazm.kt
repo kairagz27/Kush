@@ -92,7 +92,8 @@ internal fun shazmChanges(draft: WorkoutDraft, history: List<Workout>, readiness
         if (!previous.complete) return@mapNotNull null
         val suggestion = suggestProgression(previous, rows.size, movement.targetReps,
             defaultWeightStep(movement.exercise.equipment), canIncreaseWeight =
-                movement.exercise.equipment != Equipment.BODYWEIGHT && movement.exercise.id != "assisted-pullup")
+                movement.exercise.equipment != Equipment.BODYWEIGHT &&
+                    movement.exercise.id != "assisted-pullup" && previous.sets.none { it.rir == 0 })
             ?: return@mapNotNull null
 
         // Preserve custom weights and completed sets. Propose changes only against a comparable prior set.
