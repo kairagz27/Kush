@@ -4,9 +4,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 
+fun interface IosBackupDocumentResult {
+    fun complete(value: String?, error: String?)
+}
+
 interface IosBackupDocuments {
-    fun open(completion: (String?, String?) -> Unit)
-    fun save(filename: String, contents: String, completion: (String?, String?) -> Unit)
+    fun open(completion: IosBackupDocumentResult)
+    fun save(filename: String, contents: String, completion: IosBackupDocumentResult)
 }
 
 @Composable

@@ -24,18 +24,17 @@ private struct KushView: UIViewControllerRepresentable {
 private final class BackupDocumentCoordinator: NSObject, IosBackupDocuments, UIDocumentPickerDelegate,
     UIAdaptivePresentationControllerDelegate {
     private static let maxBackupBytes = 16 * 1024 * 1024
-    private typealias Completion = (String?, String?) -> KotlinUnit
 
     weak var presenter: UIViewController?
-    private var completion: Completion?
+    private var completion: IosBackupDocumentResult?
     private var temporaryDirectory: URL?
 
-    func open(completion: @escaping (String?, String?) -> KotlinUnit) {
+    func open(completion: IosBackupDocumentResult) {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
         present(picker, completion: completion)
     }
 
-    func save(filename: String, contents: String, completion: @escaping (String?, String?) -> KotlinUnit) {
+    func save(filename: String, contents: String, completion: IosBackupDocumentResult) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let document = directory.appendingPathComponent(filename)
         do {
@@ -43,7 +42,7 @@ private final class BackupDocumentCoordinator: NSObject, IosBackupDocuments, UID
             try contents.write(to: document, atomically: true, encoding: .utf8)
         } catch {
             try? FileManager.default.removeItem(at: directory)
-            _ = completion(nil, "write")
+            completion.complete(value: nil, error: "write")
             return
         }
         present(UIDocumentPickerViewController(forExporting: [document], asCopy: true),
@@ -51,12 +50,12 @@ private final class BackupDocumentCoordinator: NSObject, IosBackupDocuments, UID
     }
 
     private func present(_ picker: UIDocumentPickerViewController, directory: URL? = nil,
-                         completion: @escaping Completion) {
+                         completion: IosBackupDocumentResult) {
         var visible = presenter
         while let next = visible?.presentedViewController { visible = next }
         guard self.completion == nil, let visible, visible.viewIfLoaded?.window != nil else {
             if let directory { try? FileManager.default.removeItem(at: directory) }
-            _ = completion(nil, "presentation")
+            completion.complete(value: nil, error: "presentation")
             return
         }
         self.completion = completion
@@ -97,6 +96,6 @@ private final class BackupDocumentCoordinator: NSObject, IosBackupDocuments, UID
             try? FileManager.default.removeItem(at: directory)
             temporaryDirectory = nil
         }
-        _ = completed?(value, error)
+        completed?.complete(value: value, error: error)
     }
 }
