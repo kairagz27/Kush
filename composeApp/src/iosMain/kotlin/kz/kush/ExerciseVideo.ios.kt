@@ -9,10 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitViewController
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.delay
-import platform.AVFoundation.AVPlayer
-import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
-import platform.AVFoundation.AVPlayerItemStatusFailed
-import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
+import platform.AVFoundation.*
 import platform.AVKit.AVPlayerViewController
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue

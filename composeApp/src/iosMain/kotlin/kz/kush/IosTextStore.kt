@@ -5,12 +5,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.usePinned
-import platform.Foundation.NSApplicationSupportDirectory
-import platform.Foundation.NSData
-import platform.Foundation.NSFileManager
-import platform.Foundation.NSSearchPathForDirectoriesInDomains
-import platform.Foundation.NSUserDomainMask
-import platform.Foundation.create
+import platform.Foundation.*
 
 @OptIn(ExperimentalForeignApi::class)
 internal class IosTextStore(private val filename: String) {

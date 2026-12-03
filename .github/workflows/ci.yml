@@ -29,7 +29,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android API 35
-        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
       - name: Assemble debug APK and run tests
         run: ./gradlew --no-daemon --stacktrace :composeApp:assembleDebug :composeApp:testDebugUnitTest :composeApp:desktopTest
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -88,7 +90,14 @@ jobs:
           ps -p "$pid" -o pid=
           xcrun simctl io "$SIMULATOR_ID" screenshot "$RUNNER_TEMP/kush-ci/launch.png"
       - name: Run shared Kotlin/Native tests
-        run: ./gradlew --no-daemon --stacktrace :composeApp:iosSimulatorArm64Test
+        run: ./gradlew --no-daemon --stacktrace :composeApp:iosSimulatorArm64Test --device "$SIMULATOR_ID"
+      - name: Exercise the workout and restart flow
+        shell: bash
+        run: |
+          xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
+            -resultBundlePath "$RUNNER_TEMP/kush-ci/Workout.xcresult" -parallel-testing-enabled NO \
+            -only-testing:KushUITests CODE_SIGNING_ALLOWED=NO test | tee "$RUNNER_TEMP/kush-ci/xctest.log"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:

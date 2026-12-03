@@ -4,9 +4,9 @@
  classes = {};
  objectVersion = 56;
  objects = {
- A00000000000000000000001 = {isa = PBXProject; buildConfigurationList = A00000000000000000000008; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base,); mainGroup = A00000000000000000000002; productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000004,); };
- A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000005, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000003,); sourceTree = "<group>"; };
- A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000006,); name = Products; sourceTree = "<group>"; };
+ A00000000000000000000001 = {isa = PBXProject; attributes = {TargetAttributes = {A00000000000000000000016 = {TestTargetID = A00000000000000000000004;};};}; buildConfigurationList = A00000000000000000000008; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base,); mainGroup = A00000000000000000000002; productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000004, A00000000000000000000016,); };
+ A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000005, A00000000000000000000010, A00000000000000000000011, A00000000000000000000012, A00000000000000000000018, A00000000000000000000003,); sourceTree = "<group>"; };
+ A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000006, A00000000000000000000017,); name = Products; sourceTree = "<group>"; };
  A00000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000009; buildPhases = (A0000000000000000000000A, A0000000000000000000000B, A00000000000000000000015,); buildRules = (); dependencies = (); name = Kush; productName = Kush; productReference = A00000000000000000000006; productType = "com.apple.product-type.application"; };
  A00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Kush/KushApp.swift; sourceTree = "<group>"; };
  A00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Kush.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -15,8 +15,8 @@
  A00000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (A0000000000000000000000E, A0000000000000000000000F,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
  A0000000000000000000000A = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); name = "Build Kotlin Framework"; runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "set -eu\ncd \"$SRCROOT/..\"\nif [ -x ./gradlew ]; then\n  exec ./gradlew :composeApp:embedAndSignAppleFrameworkForXcode\nfi\nexec \"${GRADLE:-gradle}\" :composeApp:embedAndSignAppleFrameworkForXcode\n"; };
  A0000000000000000000000B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000007,); runOnlyForDeploymentPostprocessing = 0; };
- A0000000000000000000000C = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos;}; name = Debug; };
- A0000000000000000000000D = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos;}; name = Release; };
+ A0000000000000000000000C = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos;}; name = Debug; };
+ A0000000000000000000000D = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos;}; name = Release; };
  A0000000000000000000000E = {isa = XCBuildConfiguration; baseConfigurationReference = A00000000000000000000010; buildSettings = {SWIFT_OPTIMIZATION_LEVEL = "-Onone";}; name = Debug; };
  A0000000000000000000000F = {isa = XCBuildConfiguration; baseConfigurationReference = A00000000000000000000010; buildSettings = {}; name = Release; };
  A00000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Kush.xcconfig; sourceTree = "<group>"; };
@@ -25,6 +25,16 @@
  A00000000000000000000013 = {isa = PBXBuildFile; fileRef = A00000000000000000000011; };
  A00000000000000000000014 = {isa = PBXBuildFile; fileRef = A00000000000000000000012; };
  A00000000000000000000015 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000013, A00000000000000000000014,); runOnlyForDeploymentPostprocessing = 0; };
+ A00000000000000000000016 = {isa = PBXNativeTarget; buildConfigurationList = A0000000000000000000001D; buildPhases = (A0000000000000000000001A,); buildRules = (); dependencies = (A0000000000000000000001C,); name = KushUITests; productName = KushUITests; productReference = A00000000000000000000017; productType = "com.apple.product-type.bundle.ui-testing"; };
+ A00000000000000000000017 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = KushUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+ A00000000000000000000018 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KushUITests/WorkoutFlowTests.swift; sourceTree = "<group>"; };
+ A00000000000000000000019 = {isa = PBXBuildFile; fileRef = A00000000000000000000018; };
+ A0000000000000000000001A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000019,); runOnlyForDeploymentPostprocessing = 0; };
+ A0000000000000000000001B = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000004; remoteInfo = Kush; };
+ A0000000000000000000001C = {isa = PBXTargetDependency; target = A00000000000000000000004; targetProxy = A0000000000000000000001B; };
+ A0000000000000000000001D = {isa = XCConfigurationList; buildConfigurations = (A0000000000000000000001E, A0000000000000000000001F,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+ A0000000000000000000001E = {isa = XCBuildConfiguration; buildSettings = {GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; PRODUCT_BUNDLE_IDENTIFIER = kz.kush.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Kush;}; name = Debug; };
+ A0000000000000000000001F = {isa = XCBuildConfiguration; buildSettings = {GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; PRODUCT_BUNDLE_IDENTIFIER = kz.kush.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Kush;}; name = Release; };
  };
  rootObject = A00000000000000000000001;
 }
