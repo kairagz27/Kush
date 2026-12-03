@@ -59,6 +59,8 @@ internal fun WeeklyPlanSheet(
     lang: Language, plan: WeeklyPlan, today: PlanWeekday, records: List<LibraryEntry>,
     day: PlanWeekday?, pickDay: (PlanWeekday?) -> Unit, dismiss: () -> Unit,
     assign: (PlanWeekday, PlanRoutineRef?) -> Unit, createRoutine: () -> Unit,
+    savedProgression: PlannedShazmProgression? = null, progressionWeekday: PlanWeekday? = null,
+    inventory: List<Exercise> = emptyList(),
 ) {
     val scheme = MaterialTheme.colorScheme
     var family by remember(day) { mutableStateOf<PresetProgram?>(null) }
@@ -93,6 +95,10 @@ internal fun WeeklyPlanSheet(
                             val dayText = weekday.full.text(lang) + if (weekday == today) " · " + todayLabel(lang) else ""
                             Text(dayText, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                             Text(routine?.title ?: restTitle(lang), fontWeight = if (routine != null) FontWeight.SemiBold else FontWeight.Normal)
+                            if (routine != null && weekday == progressionWeekday && savedProgression != null) {
+                                Text("${shazmPlanTargetLabel(lang)} · ${trainingDateIso(savedProgression.date)}",
+                                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            }
                         }
                         Text("›", color = scheme.onSurfaceVariant, fontSize = 20.sp)
                     }
@@ -109,6 +115,9 @@ internal fun WeeklyPlanSheet(
                 if (current != null) {
                     Text(lang.words("Қазір: ${current.title}", "Сейчас: ${current.title}", "Scheduled: ${current.title}"),
                         fontWeight = FontWeight.SemiBold)
+                    if (day == progressionWeekday && savedProgression != null) {
+                        ShazmSavedPlanTargets(lang, savedProgression, inventory)
+                    }
                     OutlinedButton(onClick = { assign(day, null) }, modifier = Modifier.fillMaxWidth()) {
                         Text(lang.words("Демалыс күні ету", "Сделать днём отдыха", "Make it a rest day"))
                     }

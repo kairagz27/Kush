@@ -100,12 +100,18 @@ internal fun TrainingProgramHome(
 internal fun TrainingProgramsSheet(
     lang: Language, state: TrainingPrograms, today: Long, inventory: List<Exercise>,
     onSave: (TrainingPrograms) -> Boolean, startWorkout: (ProgramWorkout) -> Unit, onDismiss: () -> Unit,
-    completedOccurrences: Set<String> = emptySet(),
+    completedOccurrences: Set<String> = emptySet(), planTarget: ProgramSlot? = null,
+    savedProgression: PlannedShazmProgression? = null,
 ) {
-    var selectedId by remember { mutableStateOf(state.activeId) }
+    var selectedId by remember(planTarget) { mutableStateOf(state.activeId) }
     val program = state.programs.firstOrNull { it.id == selectedId }
-    var week by remember(selectedId) { mutableStateOf(program?.currentWeek(today) ?: 0) }
-    var slot by remember(selectedId) { mutableStateOf<ProgramSlot?>(null) }
+    var week by remember(selectedId, planTarget) {
+        val initialDate = planTarget?.let { program?.scheduledDate(it) } ?: today
+        mutableStateOf(program?.currentWeek(initialDate) ?: planTarget?.week ?: 0)
+    }
+    var slot by remember(selectedId, planTarget) {
+        mutableStateOf(planTarget.takeIf { selectedId == state.activeId })
+    }
     var editing by remember(selectedId) { mutableStateOf(false) }
     var moving by remember(selectedId) { mutableStateOf(false) }
     var naming by remember(selectedId) { mutableStateOf(false) }
@@ -172,7 +178,7 @@ internal fun TrainingProgramsSheet(
                 if (persist(state.save(program.move(selectedSlot, date, completedOccurrences)))) moving = false
             }
             selectedSlot != null -> ProgramDayDetails(lang, program, selectedSlot, today, state.activeId == program.id,
-                inventory, completedOccurrences, startWorkout,
+                inventory, completedOccurrences, startWorkout, savedProgression,
                 onEdit = { editing = true }, onMove = { moving = true },
                 onSkip = { persist(state.save(program.skip(selectedSlot, completedOccurrences))) })
             else -> ProgramWeeks(lang, program, week, today, state.activeId == program.id, completedOccurrences,
@@ -265,7 +271,8 @@ private fun slotStatus(lang: Language, program: TrainingProgram, slot: ProgramSl
 @Composable
 private fun ProgramDayDetails(
     lang: Language, program: TrainingProgram, slot: ProgramSlot, today: Long, active: Boolean, inventory: List<Exercise>,
-    completed: Set<String>, start: (ProgramWorkout) -> Unit, onEdit: () -> Unit, onMove: () -> Unit, onSkip: () -> Unit,
+    completed: Set<String>, start: (ProgramWorkout) -> Unit, savedProgression: PlannedShazmProgression?,
+    onEdit: () -> Unit, onMove: () -> Unit, onSkip: () -> Unit,
 ) {
     val workout = program[slot]
     val date = program.scheduledDate(slot)
@@ -283,6 +290,11 @@ private fun ProgramDayDetails(
             val reps = if (lift.minReps == lift.maxReps) "${lift.minReps}" else "${lift.minReps}–${lift.maxReps}"
             val weight = lift.prescribe(program.maxima)?.startingWeightKg?.let(::displayWeight).orEmpty()
             Text("$name · ${lift.sets} × $reps · $weight ${lang.words("кг", "кг", "kg")}")
+        }
+        if (active && !done && savedProgression != null && savedProgression.date == date &&
+            savedProgression.occurrenceKey == program.occurrenceKey(slot)
+        ) {
+            ShazmSavedPlanTargets(lang, savedProgression, inventory)
         }
         val ready = program.workout(slot)
         if (active && !done && date == today && ready != null) {

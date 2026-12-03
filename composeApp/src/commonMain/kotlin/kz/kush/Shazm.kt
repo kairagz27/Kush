@@ -27,9 +27,16 @@ internal data class CheckIn(
 
 internal data class ShazmState(
     val enabled: Boolean? = null, val days: Map<Long, CheckIn> = emptyMap(),
+    val plannedProgression: PlannedShazmProgression? = null,
 ) {
     fun record(day: Long, checkIn: CheckIn): ShazmState =
         copy(days = (days + (day to checkIn)).entries.sortedBy { it.key }.takeLast(90).associate { it.toPair() })
+
+    fun savePlanned(progression: PlannedShazmProgression): ShazmState =
+        if (plannedProgression == progression) this else copy(plannedProgression = progression)
+
+    fun removePlanned(occurrenceKey: String): ShazmState =
+        if (plannedProgression?.occurrenceKey == occurrenceKey) copy(plannedProgression = null) else this
 
     fun similarDays(day: Long, readiness: Readiness): CheckInHistory? {
         val outcomes = days.filter { (date, checkIn) -> date < day && checkIn.answers?.readiness == readiness }
@@ -51,6 +58,7 @@ internal fun serializeShazm(state: ShazmState): String = buildString {
         append('|').append(answers.mood.name).append('|').append(answers.meal.name)
         append('|').append(checkIn.feeling?.name.orEmpty())
     }
+    state.plannedProgression?.let { append('\n').append(serializePlannedShazmProgression(it)) }
 }
 
 internal fun readShazm(raw: String): ShazmState {
@@ -60,6 +68,10 @@ internal fun readShazm(raw: String): ShazmState {
     if (header.size != 2 || header[0] != "KUSH-SHAZM1") return ShazmState()
     var state = ShazmState(header[1].toBooleanStrictOrNull())
     for (line in lines) {
+        if (line.startsWith(plannedShazmMarker)) {
+            readPlannedShazmProgression(line)?.let { state = state.savePlanned(it) }
+            continue
+        }
         val row = line.split('|')
         if (row.size != 2 && row.size != 9) continue
         val day = row[0].toLongOrNull() ?: continue
