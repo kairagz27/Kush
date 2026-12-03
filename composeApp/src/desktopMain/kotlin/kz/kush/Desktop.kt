@@ -42,6 +42,7 @@ fun main() {
     val seenProfile = FileWorkoutStorage(file.resolveSibling("profile-seen.txt"))
     val savedWeek = FileWorkoutStorage(file.resolveSibling("weekly-plan-v1.txt"))
     val savedPrograms = FileWorkoutStorage(file.resolveSibling("training-programs-v1.txt"))
+    val savedShazm = FileWorkoutStorage(file.resolveSibling("shazm-v1.txt"))
     val savedChallenges = FileWorkoutStorage(file.resolveSibling("challenges.txt"))
     val existingPreview = listOf(file, file.resolveSibling("library.txt"), file.resolveSibling("theme.txt"),
         file.resolveSibling("language.txt"), file.resolveSibling("favorites.txt")).any { Files.exists(it) }
@@ -69,6 +70,8 @@ fun main() {
                 onWeeklyPlanChanged = savedWeek::save,
                 initialTrainingPrograms = runCatching { savedPrograms.load() }.getOrNull().orEmpty(),
                 onTrainingProgramsChanged = savedPrograms::save,
+                initialShazm = runCatching { savedShazm.load() }.getOrNull().orEmpty(),
+                onShazmChanged = savedShazm::save,
                 localUtcOffsetMillis = { java.util.TimeZone.getDefault().getOffset(it) },
                 initialChallenges = runCatching { savedChallenges.load() }.getOrNull().orEmpty(),
                 onChallengesChanged = { runCatching { savedChallenges.save(it) } },

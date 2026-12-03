@@ -8,7 +8,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,10 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,7 +47,8 @@ internal fun WorkoutSessionPage(
     activeRest: ActiveRest?, remaining: Long, stopRest: () -> Unit, startRest: (String, Int, Int) -> Unit,
     addExercise: () -> Unit, finish: () -> Unit, back: () -> Unit, saveError: Boolean,
     addedExerciseMotionId: String? = null, onAddedExerciseAnimated: (String) -> Unit = {},
-    progressionContent: @Composable (DraftExercise, (DraftExercise) -> Unit) -> Unit = { _, _ -> },
+    progressionContent: @Composable (DraftExercise, (DraftExercise) -> Boolean) -> Unit = { _, _ -> },
+    openShazm: (() -> Unit)? = null,
 ) {
     val completed = draft.completedSets
     var restExerciseId by remember { mutableStateOf<String?>(null) }
@@ -108,6 +105,9 @@ internal fun WorkoutSessionPage(
                         }
                         Text(trainingVolumePolicy(lang), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                         TextButton(onClick = { plateTarget = "" }) { Text(plateCalculatorTitle(lang)) }
+                        if (openShazm != null) TextButton(onClick = openShazm) {
+                            Text(lang.t("Shazm · Бүгінгі кеңес", "Shazm · Совет на сегодня", "Shazm · Today's advice"))
+                        }
                         if (order.size > 1) ExerciseDragHint(lang)
                         if (activeRest != null && remaining > 0L) {
                             HorizontalDivider(color = scheme.outline)
@@ -138,7 +138,7 @@ internal fun WorkoutSessionPage(
                         enter = setGrowEnter,
                     ) {
                         WorkoutExerciseCard(
-                            lang, movement, reorderable = order.size > 1, onChange = { update(it) },
+                            lang, movement, reorderable = order.size > 1, onChange = ::update,
                             onToggle = { row ->
                                 val before = currentDraft
                                 val current = before.exercises.firstOrNull { it.exercise.id == exerciseId }
@@ -281,14 +281,14 @@ private fun WorkoutCard(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun WorkoutExerciseCard(
-    lang: Language, movement: DraftExercise, reorderable: Boolean, onChange: (DraftExercise) -> Unit, onToggle: (DraftSet) -> Unit,
+    lang: Language, movement: DraftExercise, reorderable: Boolean, onChange: (DraftExercise) -> Boolean, onToggle: (DraftSet) -> Unit,
     activeRest: Long, restSettings: () -> Unit, exerciseActions: () -> Unit, setActions: (Int) -> Unit,
-    progressionContent: @Composable (DraftExercise, (DraftExercise) -> Unit) -> Unit,
+    progressionContent: @Composable (DraftExercise, (DraftExercise) -> Boolean) -> Unit,
 ) {
     val s = MaterialTheme.colorScheme
     WorkoutCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            WorkoutGlyph(movement.exercise.equipment)
+            ExerciseArtwork(lang, movement.exercise, Modifier.size(48.dp))
             Column(Modifier.weight(1f)) {
                 Text(movement.exercise.name(lang), fontSize = 19.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
                 Text(movement.exercise.equipment.title(lang), color = s.onSurfaceVariant, fontSize = 13.sp)
@@ -450,21 +450,4 @@ private fun SessionNumber(value: String, label: String, keyboard: KeyboardType, 
             }
         }
     )
-}
-
-@Composable
-private fun WorkoutGlyph(equipment: Equipment) {
-    val s = MaterialTheme.colorScheme
-    Canvas(Modifier.size(48.dp).background(Brush.linearGradient(listOf(s.surfaceVariant, s.outline)), RoundedCornerShape(12.dp))) {
-        val stroke = 1.7.dp.toPx()
-        fun draw(x1: Float, y1: Float, x2: Float, y2: Float) =
-            drawLine(s.onSurfaceVariant, Offset(size.width * x1, size.height * y1), Offset(size.width * x2, size.height * y2), stroke, StrokeCap.Round)
-        if (equipment == Equipment.BODYWEIGHT) {
-            draw(.33f, .28f, .68f, .28f); draw(.48f, .32f, .46f, .58f); draw(.46f, .58f, .37f, .76f); draw(.46f, .58f, .61f, .76f)
-            draw(.33f, .28f, .46f, .55f); draw(.68f, .28f, .47f, .55f)
-        } else {
-            draw(.16f, .42f, .84f, .42f); draw(.27f, .30f, .27f, .54f); draw(.73f, .30f, .73f, .54f)
-            draw(.20f, .69f, .80f, .69f); draw(.35f, .69f, .35f, .80f); draw(.66f, .69f, .66f, .80f)
-        }
-    }
 }

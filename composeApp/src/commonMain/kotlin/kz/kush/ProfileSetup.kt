@@ -39,6 +39,7 @@ internal fun ProfileSetup(
     var goalName by rememberSaveable(initial?.goal?.name) { mutableStateOf(initial?.goal?.name) }
     var note by rememberSaveable(initial?.note) { mutableStateOf(initial?.note.orEmpty()) }
     var showNote by rememberSaveable(initial?.note) { mutableStateOf(!initial?.note.isNullOrEmpty()) }
+    var sex by rememberSaveable(initial?.sex) { mutableStateOf(initial?.sex) }
     val goal = ProfileGoal.entries.firstOrNull { it.name == goalName }
     val age = ageText.toIntOrNull()
     val validAge = ageText.isEmpty() || age != null && age in 13..120
@@ -105,15 +106,18 @@ internal fun ProfileSetup(
                             Text(lang.words("Атыңды әріптермен жаз.", "Укажи имя буквами.", "Enter a name with letters."))
                         }) else null,
                     )
-                    1 -> OutlinedTextField(
-                        ageText, { candidate -> if (candidate.length <= 3 && candidate.all { it in '0'..'9' }) ageText = candidate },
-                        Modifier.fillMaxWidth(), label = { Text(lang.words("Жасың", "Возраст", "Age")) }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(16.dp),
-                        isError = attempted && !validAge,
-                        supportingText = if (attempted && !validAge) ({
-                            Text(lang.words("13 пен 120 жас аралығын енгіз.", "Укажи возраст от 13 до 120 лет.", "Enter an age from 13 to 120."))
-                        }) else null,
-                    )
+                    1 -> {
+                        OutlinedTextField(
+                            ageText, { candidate -> if (candidate.length <= 3 && candidate.all { it in '0'..'9' }) ageText = candidate },
+                            Modifier.fillMaxWidth(), label = { Text(lang.words("Жасың", "Возраст", "Age")) }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(16.dp),
+                            isError = attempted && !validAge,
+                            supportingText = if (attempted && !validAge) ({
+                                Text(lang.words("13 пен 120 жас аралығын енгіз.", "Укажи возраст от 13 до 120 лет.", "Enter an age from 13 to 120."))
+                            }) else null,
+                        )
+                        ProfileSexPicker(lang, sex) { sex = it }
+                    }
                     else -> {
                         ProfileGoal.entries.chunked(2).forEach { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -141,7 +145,7 @@ internal fun ProfileSetup(
                         0 -> if (profileNameValid(name)) step = 1
                         1 -> if (validAge) step = 2
                         2 -> if (profileNameValid(name) && validAge && goal != null && profileNoteValid(note)) {
-                            onSave(LocalProfile(name.trim(), age, goal, note.trim()))
+                            onSave(LocalProfile(name.trim(), age, goal, note.trim(), sex = sex))
                         }
                     }
                 },
@@ -185,6 +189,21 @@ private fun ProfileGoalCard(lang: Language, option: ProfileGoal, active: Boolean
             }
             if (active) Text("✓", Modifier.align(Alignment.TopEnd).padding(horizontal = 9.dp, vertical = 6.dp), fontSize = 13.sp,
                 color = scheme.onSurface)
+        }
+    }
+}
+
+@Composable
+internal fun ProfileSexPicker(lang: Language, sex: ProfileSex?, onSelect: (ProfileSex?) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(lang.t("Жыныс (міндетті емес)", "Пол (необязательно)", "Sex (optional)"))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(sex == ProfileSex.FEMALE, { onSelect(ProfileSex.FEMALE) },
+                label = { Text(lang.t("Әйел", "Женский", "Female")) })
+            FilterChip(sex == ProfileSex.MALE, { onSelect(ProfileSex.MALE) },
+                label = { Text(lang.t("Ер", "Мужской", "Male")) })
+            FilterChip(sex == null, { onSelect(null) },
+                label = { Text(lang.t("Көрсетпеу", "Не указывать", "Prefer not to say")) })
         }
     }
 }

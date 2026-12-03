@@ -12,9 +12,11 @@ internal enum class ProfileGoal {
     }
 }
 
+internal enum class ProfileSex { FEMALE, MALE }
+
 internal data class LocalProfile(
     val name: String, val age: Int?, val goal: ProfileGoal, val note: String = "",
-    val lastName: String = "", val weightKg: Double? = null, val avatar: String? = null,
+    val lastName: String = "", val weightKg: Double? = null, val avatar: String? = null, val sex: ProfileSex? = null,
 ) {
     val displayName: String get() = listOf(name, lastName).filter(String::isNotBlank).joinToString(" ")
 }
@@ -32,14 +34,18 @@ private fun profileEscape(s: String) = s.replace("%", "%25").replace("|", "%7C")
 private fun profileUnescape(s: String) = s.replace("%0A", "\n").replace("%7C", "|").replace("%25", "%")
 
 internal fun serializeLocalProfile(profile: LocalProfile): String =
-    listOf("KUSH-P2", profileEscape(profile.name.trim()), profile.age?.toString().orEmpty(), profile.goal.name,
+    listOf(if (profile.sex == null) "KUSH-P2" else "KUSH-P3", profileEscape(profile.name.trim()), profile.age?.toString().orEmpty(), profile.goal.name,
         profileEscape(profile.note.trim()), profileEscape(profile.lastName.trim()), profile.weightKg?.toString().orEmpty(),
-        profile.avatar.orEmpty()).joinToString("|")
+        profile.avatar.orEmpty()).let { fields ->
+        (if (profile.sex == null) fields else fields + profile.sex.name).joinToString("|")
+    }
 
 internal fun readLocalProfile(blob: String): LocalProfile? {
-    val p = blob.split('|', limit = 9)
+    val p = blob.split('|', limit = 10)
     val old = p.size == 5 && p[0] == "KUSH-P1"
-    if (!old && (p.size != 8 || p[0] != "KUSH-P2")) return null
+    val second = p.size == 8 && p[0] == "KUSH-P2"
+    val third = p.size == 9 && p[0] == "KUSH-P3"
+    if (!old && !second && !third) return null
     val age = if (p[2].isEmpty()) null else p[2].toIntOrNull()?.takeIf { it in 13..120 } ?: return null
     val goal = ProfileGoal.entries.firstOrNull { it.name == p[3] } ?: return null
     val name = profileUnescape(p[1]).trim().takeIf(::profileNameValid) ?: return null
@@ -50,5 +56,6 @@ internal fun readLocalProfile(blob: String): LocalProfile? {
     // Corrupt optional avatar data shouldn't hide the existing name, age or goal.
     val avatar = p[7].takeIf { it.length in 4..MaxAvatarEncodedLength && it.length % 4 == 0 &&
         it.all { c -> c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '+' || c == '/' || c == '=' } }
-    return LocalProfile(name, age, goal, note, lastName, weight, avatar)
+    val sex = if (third) ProfileSex.entries.firstOrNull { it.name == p[8] } else null
+    return LocalProfile(name, age, goal, note, lastName, weight, avatar, sex)
 }

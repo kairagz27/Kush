@@ -14,8 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -160,11 +158,7 @@ private fun ExerciseTile(lang: Language, e: Exercise, saved: Boolean, toggle: ()
     OutlinedCard(shape = RoundedCornerShape(20.dp), colors = CardDefaults.outlinedCardColors(containerColor = scheme.surface)) {
         Box {
             Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(bottom = 10.dp)) {
-                Box(Modifier.fillMaxWidth().height(104.dp).background(Brush.verticalGradient(listOf(
-                    lerp(scheme.surfaceVariant, scheme.onSurface, .09f), scheme.surfaceVariant
-                ))), contentAlignment = Alignment.Center) {
-                    MuscleRegionArt(region, Modifier.size(90.dp))
-                }
+                ExerciseArtwork(lang, e, Modifier.fillMaxWidth().height(104.dp))
                 Column(Modifier.fillMaxWidth().padding(top = 9.dp, start = 9.dp, end = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(e.name(lang), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 16.sp,

@@ -233,6 +233,8 @@ fun App(
     localUtcOffsetMillis: (Long) -> Int = { 0 },
     initialTrainingPrograms: String = "",
     onTrainingProgramsChanged: (String) -> Unit = {},
+    initialShazm: String = "",
+    onShazmChanged: (String) -> Unit = {},
 ) {
     var localProfile by remember { mutableStateOf(readLocalProfile(initialProfile)) }
     var customChallenges by remember { mutableStateOf(readCustomChallenges(initialChallenges)) }
@@ -310,6 +312,16 @@ fun App(
     var addedExerciseMotionId by remember { mutableStateOf<String?>(null) }
     val hasWorkoutDraft = session?.exercises?.isNotEmpty() == true
     var history by remember(log) { mutableStateOf(log.history) }
+    var shazm by remember { mutableStateOf(readShazm(initialShazm)) }
+    var shazmOpen by remember { mutableStateOf(false) }
+    var shazmPromptedDay by remember { mutableStateOf<Long?>(null) }
+    fun saveShazm(updated: ShazmState): Boolean = try {
+        onShazmChanged(serializeShazm(updated))
+        shazm = updated
+        true
+    } catch (_: Exception) {
+        false
+    }
     val completedOccurrences = remember(history) { history.mapNotNull { it.programOccurrenceKey }.toSet() }
     var lastFinished by remember { mutableStateOf<Workout?>(null) }
     var error by remember { mutableStateOf(false) }
@@ -362,6 +374,8 @@ fun App(
             programOccurrenceKey = occurrenceKey,
         )
         if (!saveSession(sessionDraft)) return false
+        if (shazm.enabled == true && shazm.days[trainingDay]?.answers?.readiness == Readiness.READY &&
+            shazmChanges(sessionDraft, history, Readiness.READY).isNotEmpty()) shazmOpen = true
         addedExerciseMotionId = null
         customRoutine = null; presetDay = null; presetProgram = null; customProgram = null
         activeRest = null; lastFinished = null
@@ -384,6 +398,19 @@ fun App(
     LaunchedEffect(screen, session != null, profilePageOpen) { homeTitleCollapse.reset() }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val shazmDay = shazm.days[trainingDay]
+    val workoutToday = remember(history, trainingDay, localUtcOffsetMillis) {
+        history.firstOrNull { localTrainingDay(it.finishedAt, localUtcOffsetMillis(it.finishedAt)) == trainingDay }
+    }
+    val canAskShazm = shazm.enabled == true && shazmDay == null && shazmPromptedDay != trainingDay &&
+        screen == Screen.TRAIN && session == null && workoutToday == null && profileMode == null &&
+        !profilePageOpen && !drawer.isOpen && !weeklyPlanOpen && !trainingProgramsOpen
+    LaunchedEffect(trainingDay, canAskShazm) {
+        if (canAskShazm) {
+            shazmPromptedDay = trainingDay
+            shazmOpen = true
+        }
+    }
     val pageBack = backFrom(screen, detail != null, pickingForWorkout, session != null, region != null)
     DetailBackHandler(profileMode != null || drawer.isOpen || profilePageOpen || pageBack != ScreenBack.PLATFORM) {
         when {
@@ -430,7 +457,11 @@ fun App(
                     { scope.launch { drawer.close() } },
                     { chosen -> lang = chosen; onLanguageChanged(chosen) },
                     { chosen -> dark = chosen; onDarkChanged(chosen) },
-                    openProfile = { scope.launch { drawer.close(); profilePageOpen = true } })
+                    openProfile = { scope.launch { drawer.close(); profilePageOpen = true } },
+                    shazmEnabled = shazm.enabled == true,
+                    onToggleShazm = { enabled ->
+                        if (saveShazm(shazm.copy(enabled = enabled)) && !enabled) shazmOpen = false
+                    })
             },
         ) {
         Scaffold(
@@ -494,6 +525,7 @@ fun App(
                                 if (addedExerciseMotionId == id) addedExerciseMotionId = null
                             },
                             progressionContent = { movement, save -> WorkoutProgressionPanel(lang, movement, history, save) },
+                            openShazm = if (shazm.enabled == true) ({ shazmOpen = true }) else null,
                         ) else LazyColumn(
                             modifier = Modifier.collapseTitleOnScroll(homeTitleCollapse),
                             contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -529,6 +561,21 @@ fun App(
                                         Text(lang.t("Басқа жаттығуды таңдау", "Выбрать другую тренировку", "Choose another workout"))
                                     }
                                 }
+                            }
+                            if (shazm.enabled != false) item("shazm") {
+                                ShazmCard(lang, shazm.enabled, shazmDay,
+                                    feedbackAvailable = shazmDay?.answers != null && workoutToday != null &&
+                                        workoutToday.finishedAt >= shazmDay.at,
+                                    onOpen = {
+                                        if (shazm.enabled == true || saveShazm(shazm.copy(enabled = true))) {
+                                            shazmPromptedDay = trainingDay
+                                            shazmOpen = true
+                                        }
+                                    },
+                                    onFeedback = { feeling ->
+                                        if (shazmDay != null) saveShazm(shazm.record(trainingDay, shazmDay.copy(feeling = feeling)))
+                                    },
+                                )
                             }
                             item("weekly-plan") { WeeklyPlanTile(lang, weeklyPlan, today, ::openWeek) }
                             if (!programHasPriority) item("training-program") { programCard() }
@@ -612,6 +659,33 @@ fun App(
                 }
             }
         }
+        }
+        if (shazmOpen && shazm.enabled == true) {
+            val answers = shazmDay?.answers
+            if (answers == null) ShazmCheckInSheet(lang, dismiss = {
+                if (shazmDay == null) saveShazm(shazm.record(trainingDay, CheckIn(now())))
+                shazmOpen = false
+            }, save = { completed ->
+                val instant = now()
+                val date = localTrainingDay(instant, localUtcOffsetMillis(instant))
+                val saved = saveShazm(shazm.record(date, CheckIn(instant, completed)))
+                if (saved) trainingDay = date
+                saved
+            }) else {
+                val draft = session
+                val readiness = answers.readiness
+                val changes = if (draft == null) emptyList() else remember(draft, history, readiness) {
+                    shazmChanges(draft, history, readiness)
+                }
+                ShazmAdviceSheet(lang, draft, readiness, shazm.similarDays(trainingDay, readiness), changes,
+                    dismiss = { shazmOpen = false }, apply = {
+                        val current = session
+                        val saved = current != null && saveSession(applyShazmChanges(current,
+                            shazmChanges(current, history, readiness)))
+                        if (saved) shazmOpen = false
+                        saved
+                    })
+            }
         }
         if (weeklyPlanOpen && !routineEditorOpen) {
             WeeklyPlanSheet(lang, weeklyPlan, today, libraryRecords, editingPlanDay, { editingPlanDay = it },
@@ -899,6 +973,7 @@ private fun AppHeader(
 private fun SettingsDrawer(
     lang: Language, dark: Boolean, profileName: String?, close: () -> Unit,
     language: (Language) -> Unit, theme: (Boolean) -> Unit, openProfile: () -> Unit,
+    shazmEnabled: Boolean, onToggleShazm: (Boolean) -> Unit,
 ) {
     var section by remember { mutableStateOf(0) }
     ModalDrawerSheet(
@@ -928,6 +1003,17 @@ private fun SettingsDrawer(
                     }
                     Text("›", fontSize = 21.sp, color = Muted)
                 }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Shazm", style = MaterialTheme.typography.titleMedium)
+                    Text(lang.t("Күнделікті сауалнама", "Ежедневный опрос", "Daily check-in"),
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+                Switch(checked = shazmEnabled, onCheckedChange = onToggleShazm, modifier = Modifier.semantics {
+                    contentDescription = lang.t("Shazm күнделікті сауалнамасы", "Ежедневный опрос Shazm", "Shazm daily check-in")
+                })
             }
             SettingsGroup(lang.t("Тіл", "Язык", "Language"), when (lang) {
                 Language.RU -> "Русский"
@@ -1001,6 +1087,9 @@ private fun ExercisePage(
         item { StrongButton(lang.t("Жаттығуға қосу", "Добавить в тренировку", "Add to workout"), onClick = add) }
         item { ExerciseProgressButton(lang, e, history) }
         if (exerciseVideoFor(e.id) != null) item { ExerciseTechniqueVideo(lang, e.id) }
+        if (exerciseVideoFor(e.id) == null) item {
+            ExerciseArtwork(lang, e, Modifier.fillMaxWidth().height(145.dp))
+        }
         item { Cushion { ExerciseAnatomy(lang, e) } }
         if (e.technique(lang).isNotEmpty()) item {
             Cushion {
