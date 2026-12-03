@@ -30,6 +30,13 @@ private final class BackupDocumentCoordinator: NSObject, IosBackupDocuments, UID
     private var temporaryDirectory: URL?
 
     func open(completion: IosBackupDocumentResult) {
+#if KUSH_BACKUP_TRANSFER_TESTING
+        if let documents = transferTestDirectory {
+            let fixture = documents.appendingPathComponent("Kush-Android-transfer.kushbackup")
+            readDocument(at: fixture) { value, error in completion.complete(value: value, error: error) }
+            return
+        }
+#endif
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
         present(picker, completion: completion)
     }
@@ -40,6 +47,14 @@ private final class BackupDocumentCoordinator: NSObject, IosBackupDocuments, UID
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try contents.write(to: document, atomically: true, encoding: .utf8)
+#if KUSH_BACKUP_TRANSFER_TESTING
+            if let documents = transferTestDirectory {
+                try FileManager.default.copyItem(at: document, to: documents.appendingPathComponent(filename))
+                try? FileManager.default.removeItem(at: directory)
+                completion.complete(value: "", error: nil)
+                return
+            }
+#endif
         } catch {
             try? FileManager.default.removeItem(at: directory)
             completion.complete(value: nil, error: "write")
@@ -73,7 +88,11 @@ private final class BackupDocumentCoordinator: NSObject, IosBackupDocuments, UID
         }
         guard let url = urls.first else { resolve(nil, nil); return }
         // Import mode supplies a local copy. Its resource size is inspected before reading it.
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        readDocument(at: url) { [weak self] value, error in self?.resolve(value, error) }
+    }
+
+    private func readDocument(at url: URL, reply: @escaping (String?, String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
             let text: String?
             if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                size <= Self.maxBackupBytes,
@@ -82,9 +101,18 @@ private final class BackupDocumentCoordinator: NSObject, IosBackupDocuments, UID
             } else {
                 text = nil
             }
-            DispatchQueue.main.async { self?.resolve(text, text == nil ? "read" : nil) }
+            DispatchQueue.main.async { reply(text, text == nil ? "read" : nil) }
         }
     }
+
+#if KUSH_BACKUP_TRANSFER_TESTING
+    // CI supplies file selection because the remote Files window may omit its accessibility tree.
+    // This is compiled only into the isolated transfer test, not ordinary simulator or device builds.
+    private var transferTestDirectory: URL? {
+        guard ProcessInfo.processInfo.arguments.contains("-kush-backup-transfer-test") else { return nil }
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
+#endif
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { resolve(nil, nil) }
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { resolve(nil, nil) }

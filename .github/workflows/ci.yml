@@ -164,10 +164,16 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/kush-ci/Workout.xcresult" -parallel-testing-enabled NO \
             -only-testing:KushUITests/WorkoutFlowTests ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= test | tee "$RUNNER_TEMP/kush-ci/xctest.log"
-      - name: Import Android backup and export an iPhone backup through Files
+      - name: Transfer a real Android backup through the iPhone app
         if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
         shell: bash
         run: |
+          xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS=KUSH_BACKUP_TRANSFER_TESTING build-for-testing \
+            | tee "$RUNNER_TEMP/kush-ci/backup-build.log"
           app="$RUNNER_TEMP/kush-build/Build/Products/Debug-iphonesimulator/Kush.app"
           bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
           xcrun simctl uninstall "$SIMULATOR_ID" "$bundle_id"
@@ -178,9 +184,8 @@ jobs:
           xcodebuild -project iosApp/Kush.xcodeproj -scheme Kush -configuration Debug \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath "$RUNNER_TEMP/kush-build" \
             -resultBundlePath "$RUNNER_TEMP/kush-ci/Backup.xcresult" -parallel-testing-enabled NO \
-            -only-testing:KushUITests/BackupTransferTests ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= test | tee "$RUNNER_TEMP/kush-ci/backup-xctest.log"
+            -only-testing:KushUITests/BackupTransferTests test-without-building \
+            | tee "$RUNNER_TEMP/kush-ci/backup-xctest.log"
           container="$(xcrun simctl get_app_container "$SIMULATOR_ID" "$bundle_id" data)"
           export_file="$(find "$container/Documents" -maxdepth 1 -name 'Kush-*.kushbackup' \
             ! -name 'Kush-Android-transfer.kushbackup' -print -quit)"
