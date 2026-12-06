@@ -66,11 +66,11 @@ class TrainingBackupTest {
 
     @Test fun corruptUnknownAndPartialFilesAreRejectedInFull() {
         val file = makeTrainingBackup(1000, source)
-        assertFailsWith<UnsupportedTrainingBackup> { readTrainingBackup(file.replaceFirst("KUSH-BACKUP|1|", "KUSH-BACKUP|9|")) }
+        assertFailsWith<UnsupportedTrainingBackup> { readTrainingBackup(file.replaceFirst("KUSH-BACKUP|2|", "KUSH-BACKUP|9|")) }
         assertFailsWith<IllegalArgumentException> { readTrainingBackup(file.dropLast(1)) }
         assertFailsWith<IllegalArgumentException> { readTrainingBackup(file.replaceFirst("MON|saved:local-2", "MON|saved:local-9")) }
         assertFailsWith<IllegalArgumentException> { readTrainingBackup(file.replaceFirst("KUSH-TP1", "KUSH-TP2")) }
-        assertFailsWith<IllegalArgumentException> { readTrainingBackup(file.replaceFirst("KUSH-D1", "KUSH-D3")) }
+        assertFailsWith<IllegalArgumentException> { readTrainingBackup(file.replaceFirst("KUSH-D1", "KUSH-D9")) }
         assertTrue(readTrainingBackup(file).data.readHistory().isNotEmpty())
     }
 }

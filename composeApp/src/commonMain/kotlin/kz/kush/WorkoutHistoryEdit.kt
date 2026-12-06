@@ -88,7 +88,8 @@ private data class HistorySetInput(
         val kg = weightKg ?: return null
         val count = repCount ?: return null
         if (!validRir) return null
-        return LiftSet(exerciseId, kg, count, type, repetitionsInReserve)
+        return LiftSet(exerciseId, kg, count, type, repetitionsInReserve,
+            original.shazmTarget.takeIf { exerciseId == original.exerciseId && type == SetType.WORKING })
     }
 }
 

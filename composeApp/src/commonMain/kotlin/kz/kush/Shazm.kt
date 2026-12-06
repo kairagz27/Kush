@@ -125,6 +125,6 @@ internal fun applyShazmChanges(draft: WorkoutDraft, changes: List<ShazmChange>):
     val byExercise = changes.associateBy { it.exercise.id }
     return draft.copy(exercises = draft.exercises.map { movement ->
         val targets = byExercise[movement.exercise.id]?.targets
-        if (targets == null) movement else applyProgression(movement, targets)
+        if (targets == null) movement else applyProgression(movement, targets, recordShazmTarget = true)
     })
 }

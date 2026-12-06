@@ -56,12 +56,16 @@ private fun activeProgramWorkouts(
 internal fun nextPlannedWorkout(
     today: Long, weeklyPlan: WeeklyPlan, trainingPrograms: TrainingPrograms, records: List<LibraryEntry>,
     lang: Language, completedOccurrences: Set<String>, availableExerciseIds: Set<String>? = null,
+    exerciseId: String? = null,
 ): PlannedWorkout? {
+    if (exerciseId != null && availableExerciseIds?.contains(exerciseId) == false) return null
+    fun includesExercise(lifts: List<PresetLift>) = exerciseId == null || lifts.any { it.exerciseId == exerciseId }
     val program = activeProgramWorkouts(trainingPrograms, today, completedOccurrences, availableExerciseIds)
-        .minByOrNull { it.date }
+        .filter { includesExercise(it.lifts) }.minByOrNull { it.date }
     val weekly = weeklyPlan.assignments.mapNotNull { (weekday, ref) ->
         val routine = ref.resolve(records, lang) ?: return@mapNotNull null
-        if (availableExerciseIds != null && routine.lifts.none { it.exerciseId in availableExerciseIds }) null
+        if (!includesExercise(routine.lifts) ||
+            availableExerciseIds != null && routine.lifts.none { it.exerciseId in availableExerciseIds }) null
         else weekday to (ref to routine)
     }.toMap()
     if (weekly.isEmpty()) return program

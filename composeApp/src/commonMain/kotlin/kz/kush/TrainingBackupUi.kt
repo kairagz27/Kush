@@ -110,9 +110,9 @@ internal fun BackupDataSheet(
             Text(formatWorkoutDate(candidate.createdAt, lang), style = MaterialTheme.typography.titleMedium)
             BackupCounts(candidate.counts, lang)
             if (replacesExisting) {
-                Text(lang.t("Көшірме осы құрылғыдағы журналды, нобайды, кітапхананы, жоспарлар мен челлендждерді ауыстырады.",
-                    "Копия заменит журнал, черновик, библиотеку, планы и челленджи на этом устройстве.",
-                    "This backup will replace the history, draft, library, plans and challenges on this device."))
+                Text(lang.t("Көшірме осы құрылғыдағы журналды, нобайды, кітапхананы, жоспарларды, мақсат пен челлендждерді ауыстырады.",
+                    "Копия заменит журнал, черновик, библиотеку, планы, цель и челленджи на этом устройстве.",
+                    "This backup will replace the history, draft, library, plans, goal and challenges on this device."))
                 OutlinedButton(onClick = ::createBackup, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text(lang.t("Қазіргі деректерді сақтау", "Сохранить текущую копию", "Back up current data"))
                 }
@@ -140,6 +140,7 @@ internal fun BackupDataSheet(
 
 @Composable
 private fun BackupCounts(counts: TrainingBackupCounts, lang: Language) {
+    if (counts.hasLiftGoal) Text(lang.t("Күш мақсаты · 1", "Силовая цель · 1", "Strength goal · 1"))
     Text(lang.t("Жаттығулар · ${counts.workouts}", "Тренировки · ${counts.workouts}", "Workouts · ${counts.workouts}"))
     counts.draftExercises?.let { count ->
         Text(lang.t("Нобайдағы жаттығулар · $count", "Упражнения в черновике · $count", "Exercises in draft · $count"))

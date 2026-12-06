@@ -43,7 +43,7 @@ class ShazmTest {
         assertEquals(listOf(ShazmChange(exercise, mapOf(2 to SetTarget(24.0, 9)))), changes)
         assertEquals(rows, draft.exercises.single().rows)
         val applied = applyShazmChanges(draft, changes)
-        assertEquals(rows.toMutableList().apply { this[1] = this[1].copy(reps = "9") }, applied.exercises.single().rows)
+        assertEquals(rows.toMutableList().apply { this[1] = this[1].copy(reps = "9", shazmTarget = SetTarget(24.0, 9)) }, applied.exercises.single().rows)
         assertTrue(shazmChanges(applied, listOf(previous), Readiness.READY).isEmpty())
         assertTrue(shazmChanges(draft, listOf(previous.copy(plannedWorkingSets = mapOf(exercise.id to 4))), Readiness.READY).isEmpty())
         val prescribed = WorkoutDraft(exercises = listOf(movement.copy(hasProgramPrescription = true)))

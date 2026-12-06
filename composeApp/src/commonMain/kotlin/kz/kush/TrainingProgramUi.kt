@@ -51,7 +51,7 @@ private fun trainingDate(date: Long, lang: Language): String {
 internal fun TrainingProgramHome(
     lang: Language, state: TrainingPrograms, today: Long, openPrograms: () -> Unit,
     startWorkout: (ProgramWorkout) -> Unit, completedOccurrences: Set<String> = emptySet(),
-    availableExerciseIds: Set<String>? = null,
+    availableExerciseIds: Set<String>? = null, featuredOccurrenceKey: String? = null,
 ) {
     val program = state.active
     val week = program?.currentWeek(today)
@@ -83,6 +83,7 @@ internal fun TrainingProgramHome(
                     Text(status, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
                 for (workout in available) {
+                    if (workout.occurrenceKey == featuredOccurrenceKey) continue
                     Text(workout.title, style = MaterialTheme.typography.titleMedium)
                     val canStart = availableExerciseIds?.containsAll(workout.prescribedExerciseIds) != false
                     if (!canStart) Text(lang.words("Бағдарламадағы жаттығу каталогта жоқ.", "Упражнение из программы недоступно в каталоге.",

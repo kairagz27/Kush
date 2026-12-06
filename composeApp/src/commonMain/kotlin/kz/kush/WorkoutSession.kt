@@ -52,6 +52,7 @@ internal fun WorkoutSessionPage(
     openShazm: (() -> Unit)? = null,
     previousSets: (String) -> List<LiftSet>,
     openHistory: () -> Unit,
+    firstWorkout: Boolean = false,
 ) {
     val completed = draft.completedSets
     var restExerciseId by remember { mutableStateOf<String?>(null) }
@@ -106,7 +107,16 @@ internal fun WorkoutSessionPage(
                                 "${displayWeight(completed.sumOf { it.trainingVolumeKg })} ${lang.t("кг", "кг", "kg")}", Modifier.weight(1f))
                             WorkoutMetric(lang.t("Тәсілдер", "Подходы", "Sets"), completed.size.toString(), Modifier.weight(1f))
                         }
-                        Text(trainingVolumePolicy(lang), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        if (firstWorkout) {
+                            Text(if (completed.any { it.type == SetType.WORKING })
+                                lang.t("Алғашқы жұмыс тәсілі белгіленді. Нәтиже үшін «Аяқтау» түймесін бас.",
+                                    "Первый рабочий подход отмечен. Нажми «Завершить», чтобы сохранить результат.",
+                                    "First working set checked. Tap Finish to save your result.")
+                            else lang.t("Алғашқы жұмыс тәсіліне салмақ пен қайталауды жазып, оны белгіле.",
+                                "Введи вес и повторы первого рабочего подхода и отметь его.",
+                                "Enter your first working set's weight and reps, then check it off."),
+                                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        } else Text(trainingVolumePolicy(lang), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { plateTarget = "" }) { Text(plateCalculatorTitle(lang)) }
                             TextButton(onClick = openHistory, modifier = Modifier.testTag("history-from-workout")) {

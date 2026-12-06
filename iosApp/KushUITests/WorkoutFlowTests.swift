@@ -8,6 +8,19 @@ final class WorkoutFlowTests: XCTestCase {
         app.launchArguments = ["-kush_language", "EN", "-kush_profile_seen", "YES"]
         app.launch()
 
+        tap("Quick start", in: app)
+        _ = visible("Full Body A", in: app, partial: true)
+        tap("start-starter-workout", in: app)
+        _ = visible("Enter your first working set's weight and reps", in: app, partial: true)
+        _ = visible("workout-squat-1-weight", in: app)
+        tap("Leave workout", in: app)
+        tap("Discard workout", in: app)
+        tap("lift-goal-edit", in: app)
+        tap("lift-goal-exercise-squat", in: app)
+        enter("80", in: visible("lift-goal-weight", in: app))
+        tap("lift-goal-save", in: app)
+        _ = visible("Barbell squat · 80 kg × 1", in: app)
+
         tap("Weekly plan", in: app)
         tap("· Today", in: app, partial: true)
         tap("Full Body", in: app)
@@ -33,6 +46,8 @@ final class WorkoutFlowTests: XCTestCase {
         _ = visible("480 kg", in: app, towardsTop: true)
 
         visible("Finish", in: app).doubleTap()
+        _ = visible("first-workout-saved", in: app)
+        _ = visible("Last workout · 60 kg × 8", in: app)
         tap("History", in: app)
         _ = visible("Workouts saved: 1", in: app)
         _ = visible("Full Body A", in: app)
@@ -41,6 +56,7 @@ final class WorkoutFlowTests: XCTestCase {
 
         app.terminate()
         app.launch()
+        _ = visible("Barbell squat · 80 kg × 1", in: app)
         tap("History", in: app)
         _ = visible("Workouts saved: 1", in: app)
         _ = visible("60 × 8", in: app)
@@ -129,6 +145,10 @@ final class WorkoutFlowTests: XCTestCase {
         tap("workout-preacher-curl-2-check", in: app)
         _ = visible("480 kg", in: app, towardsTop: true)
         visible("Finish", in: app).doubleTap()
+        _ = visible("shazm-workout-result", in: app)
+        _ = visible("24 kg × 11 → 24 kg × 11", in: app)
+        tap("shazm-effort-right", in: app)
+        _ = visible("✓ About right", in: app)
         tap("History", in: app)
         _ = visible("Workouts saved: 2", in: app)
         _ = visible("24 × 11 · 24 × 9", in: app)

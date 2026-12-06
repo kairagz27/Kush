@@ -235,9 +235,21 @@ fun App(
     onTrainingProgramsChanged: (String) -> Unit = {},
     initialShazm: String = "",
     onShazmChanged: (String) -> Unit = {},
+    initialLiftGoal: String = "",
+    onLiftGoalChanged: (String) -> Unit = {},
 ) {
     val backupPlatform = LocalBackupPlatform.current
     var backupOpen by rememberSaveable { mutableStateOf(false) }
+    var liftGoal by remember { mutableStateOf(readLiftGoal(initialLiftGoal)) }
+    var liftGoalOpen by rememberSaveable { mutableStateOf(false) }
+    var quickStartOpen by rememberSaveable { mutableStateOf(false) }
+    fun saveLiftGoal(updated: LiftGoal?): Boolean = try {
+        onLiftGoalChanged(serializeLiftGoal(updated))
+        liftGoal = updated
+        true
+    } catch (_: Exception) {
+        false
+    }
     var localProfile by remember { mutableStateOf(readLocalProfile(initialProfile)) }
     var customChallenges by remember { mutableStateOf(readCustomChallenges(initialChallenges)) }
     var profilePageOpen by rememberSaveable { mutableStateOf(false) }
@@ -334,7 +346,17 @@ fun App(
         shazmCheckInRequested = false
     }
     val completedOccurrences = remember(history) { history.mapNotNull { it.programOccurrenceKey }.toSet() }
-    var lastFinished by remember { mutableStateOf<Workout?>(null) }
+    var lastFinishedId by remember { mutableStateOf<Long?>(null) }
+    val lastFinished = history.firstOrNull { it.id == lastFinishedId }
+    val goalProgress = remember(liftGoal, history) { liftGoal?.progress(history) }
+    val workoutsWithWorkingSets = remember(history) {
+        history.count { workout -> workout.sets.any { it.type == SetType.WORKING } }
+    }
+    fun rateShazm(id: Long, effort: ShazmEffort): Boolean = try {
+        log.rateShazm(id, effort).also { if (it) history = log.history }
+    } catch (_: Exception) {
+        false
+    }
     var error by remember { mutableStateOf(false) }
     fun saveSession(draft: WorkoutDraft?): Boolean = try {
         log.saveDraft(draft)
@@ -376,7 +398,7 @@ fun App(
         detail = null
         pickingForWorkout = false
         screen = Screen.TRAIN
-        lastFinished = null
+        lastFinishedId = null
     }
     fun freshTrainingDay(): Long = now().let { localTrainingDay(it, localUtcOffsetMillis(it)) }
     fun startWorkoutDraft(draft: WorkoutDraft, scheduled: PlannedWorkout? = null): Boolean {
@@ -396,7 +418,7 @@ fun App(
             shazmChanges(sessionDraft, history, readiness).isNotEmpty()) shazmOpen = true
         addedExerciseMotionId = null
         customRoutine = null; presetDay = null; presetProgram = null; customProgram = null
-        activeRest = null; lastFinished = null
+        activeRest = null; lastFinishedId = null
         pickingForWorkout = false
         screen = Screen.TRAIN
         return true
@@ -426,8 +448,9 @@ fun App(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val shazmDay = shazm.days[trainingDay]
-    fun nextWorkout(date: Long) = nextPlannedWorkout(date, weeklyPlan, trainingPrograms, libraryRecords,
-        lang, completedOccurrences, availableExerciseIds)
+    fun nextWorkout(date: Long, exerciseId: String? = null) =
+        nextPlannedWorkout(date, weeklyPlan, trainingPrograms, libraryRecords,
+            lang, completedOccurrences, availableExerciseIds, exerciseId)
     fun savedWorkout(progression: PlannedShazmProgression, date: Long) =
         findPlannedWorkout(progression.occurrenceKey, progression.date, date, weeklyPlan, trainingPrograms,
             libraryRecords, lang, completedOccurrences, availableExerciseIds)
@@ -462,10 +485,17 @@ fun App(
         history.firstOrNull { localTrainingDay(it.finishedAt, localUtcOffsetMillis(it.finishedAt)) == trainingDay }
     }
     val progressionWaitingToday = validProgression?.date == trainingDay && shazmDay?.answers == null
+    fun openShazmAdvice() {
+        if (shazm.enabled == true || saveShazm(shazm.copy(enabled = true))) {
+            shazmPromptedDay = trainingDay
+            shazmOpen = true
+        }
+    }
     val canAskShazm = shazm.enabled == true && shazmDay == null && shazmPromptedDay != trainingDay &&
         pendingProgression == null &&
         screen == Screen.TRAIN && session == null && workoutToday == null && profileMode == null &&
-        !profilePageOpen && !drawer.isOpen && !weeklyPlanOpen && !trainingProgramsOpen
+        !profilePageOpen && !drawer.isOpen && !weeklyPlanOpen && !trainingProgramsOpen &&
+        !liftGoalOpen && !quickStartOpen && !backupOpen
     LaunchedEffect(trainingDay, canAskShazm) {
         if (canAskShazm) {
             shazmPromptedDay = trainingDay
@@ -559,9 +589,13 @@ fun App(
                     Screen.TRAIN -> {
                         val draft = session
                         val programHasPriority = trainingPrograms.active?.currentWeek(trainingDay) != null
+                        val upcoming = if (draft == null) remember(trainingDay, weeklyPlan, trainingPrograms,
+                            libraryRecords, lang, completedOccurrences, availableExerciseIds) { nextWorkout(trainingDay) } else null
+                        val featuredToday = upcoming?.takeIf { it.date == trainingDay }
                         val programCard: @Composable () -> Unit = {
                             TrainingProgramHome(lang, trainingPrograms, trainingDay, { trainingProgramsOpen = true },
-                                ::startProgramWorkout, completedOccurrences, availableExerciseIds)
+                                ::startProgramWorkout, completedOccurrences, availableExerciseIds,
+                                featuredOccurrenceKey = featuredToday?.occurrenceKey)
                         }
                         if (draft != null) WorkoutSessionPage(
                             lang, draft, { session != null && saveSession(it) },
@@ -574,7 +608,7 @@ fun App(
                                 try {
                                     val finished = log.finishDraft(now())
                                     if (finished != null) {
-                                        lastFinished = finished
+                                        lastFinishedId = finished.id
                                         history = log.history
                                         session = null; activeRest = null; addedExerciseMotionId = null; error = false
                                     }
@@ -590,43 +624,117 @@ fun App(
                             openShazm = if (shazm.enabled == true) ({ shazmOpen = true }) else null,
                             previousSets = log::lastSets,
                             openHistory = { screen = Screen.HISTORY },
+                            firstWorkout = workoutsWithWorkingSets == 0,
                         ) else LazyColumn(
                             modifier = Modifier.collapseTitleOnScroll(homeTitleCollapse),
                             contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            if (programHasPriority) item("training-program") { programCard() }
-                            item {
-                                val planned = if (programHasPriority) null else
+                            if (lastFinished != null) item("workout-result") {
+                                Cushion {
+                                    when {
+                                        lastFinished.hasShazmResult -> ShazmWorkoutResult(lang, lastFinished, inventory) {
+                                            rateShazm(lastFinished.id, it)
+                                        }
+                                        workoutsWithWorkingSets == 1 && lastFinished.sets.any { it.type == SetType.WORKING } ->
+                                            FirstWorkoutResult(lang, lastFinished, inventory, ::openWeek)
+                                        else -> Text(lang.t("Сақталды · ${lastFinished.sets.size} тәсіл",
+                                            "Сохранено · ${lastFinished.sets.size} подходов", "Saved · ${lastFinished.sets.size} sets"))
+                                    }
+                                }
+                            }
+                            item("goal-and-next-workout") {
+                                val weeklyToday = if (programHasPriority) null else
                                     weeklyPlanWorkout(trainingDay, weeklyPlan, libraryRecords, lang)
-                                val plannedFinished = planned != null && planned.occurrenceKey in completedOccurrences
+                                val plannedFinished = (weeklyToday != null && weeklyToday.occurrenceKey in completedOccurrences) ||
+                                    (programHasPriority && trainingPrograms.active?.workoutsOn(trainingDay)?.any {
+                                        it.occurrenceKey in completedOccurrences
+                                    } == true && featuredToday == null)
                                 val openRoutines = {
                                     detail = null
                                     pickingForWorkout = false
                                     libraryTab = LibraryKind.ROUTINE
                                     screen = Screen.LIBRARY
                                 }
+                                val savedForNext = validProgression?.takeIf { it.occurrenceKey == upcoming?.occurrenceKey }
+                                val canPreview = shazm.enabled == true && shazmDay?.answers?.readiness == Readiness.READY
+                                val nextProgression = remember(savedForNext, upcoming, history, inventory, canPreview) {
+                                    savedForNext ?: if (canPreview) workoutPreview(upcoming)?.progression else null
+                                }
+                                val detailText = when {
+                                    featuredToday != null -> lang.t("Бүгін · ${featuredToday.title}",
+                                        "Сегодня · ${featuredToday.title}", "Today · ${featuredToday.title}")
+                                    plannedFinished -> lang.t("Бүгінгі жоспар орындалды.",
+                                        "Тренировка по плану завершена.", "Today's planned workout is complete.")
+                                    upcoming != null -> lang.t("Бүгін жоспар бойынша демалыс.",
+                                        "Сегодня по плану отдых.", "Today is a scheduled rest day.")
+                                    else -> lang.t("Салмақ пен қайталауды жаз.", "Запиши вес и повторы.", "Log your weights and reps.")
+                                }
                                 Banner(
-                                    planned?.title ?: lang.t("Бүгінгі жаттығу", "Сегодня в зале", "Today at the gym"),
-                                    when {
-                                        plannedFinished -> lang.t("Бүгінгі жоспар орындалды.",
-                                            "Тренировка по плану завершена.", "Today's planned workout is complete.")
-                                        planned != null -> today.full.text(lang) + " · " +
-                                            lang.t("Апталық жоспар бойынша", "По плану на неделю", "On your weekly plan")
-                                        !programHasPriority && weeklyPlan.assignments.isNotEmpty() -> lang.t("Бүгін жоспар бойынша демалыс.",
-                                            "Сегодня по плану отдых.", "Today is a scheduled rest day.")
-                                        else -> lang.t("Салмақ пен қайталауды жаз.", "Записывай подходы. Смотри, где прибавил.", "Log sets. See what improved.")
-                                    },
+                                    if (upcoming == null) lang.t("Бүгін залда", "Сегодня в зале", "Today at the gym")
+                                    else lang.t("Келесі жаттығу", "Следующая тренировка", "Next workout"),
+                                    detailText,
                                 ) {
-                                    if (!plannedFinished) {
-                                        Button(onClick = {
-                                            if (planned != null) startScheduled(planned) else openRoutines()
-                                        }, modifier = Modifier.fillMaxWidth(),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Leaf, contentColor = Ink)) {
-                                            Text(if (planned == null) lang.t("Жаттығуды бастау", "Начать тренировку", "Start workout")
-                                                else lang.t("Жоспар бойынша бастау", "Начать по плану", "Start planned workout"))
+                                    if (upcoming != null && featuredToday == null) {
+                                        val date = shazmRelativeDate(upcoming.date, trainingDay, lang)
+                                        Text("${upcoming.title} · $date", color = Color.White,
+                                            style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    if (nextProgression != null && shazm.enabled == true) {
+                                        val first = nextProgression.changes.first()
+                                        val exerciseName = inventory.firstOrNull { it.id == first.exerciseId }?.name(lang) ?: first.exerciseId
+                                        val targets = nextProgression.changes.size
+                                        val delta = "${displayWeight(first.before.weightKg)} × ${first.before.reps} → " +
+                                            "${displayWeight(first.after.weightKg)} × ${first.after.reps}"
+                                        val label = if (savedForNext == null) lang.t("Shazm ұсынысы · $targets тәсіл",
+                                            "Совет Shazm · $targets подх.", "Shazm advice · $targets sets")
+                                        else lang.t("Shazm мақсаты сақталды · $targets тәсіл",
+                                            "Цели Shazm сохранены · $targets подх.", "Shazm targets saved · $targets sets")
+                                        TextButton(onClick = ::openShazmAdvice,
+                                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                                            Column {
+                                                Text(label, fontWeight = FontWeight.SemiBold)
+                                                Text("$exerciseName · $delta", style = MaterialTheme.typography.bodySmall)
+                                            }
                                         }
                                     }
-                                    if (planned != null) TextButton(onClick = openRoutines, modifier = Modifier.fillMaxWidth(),
+                                    LiftGoalOnHome(lang, liftGoal, inventory.firstOrNull { it.id == liftGoal?.exerciseId }, goalProgress) {
+                                        liftGoalOpen = true
+                                    }
+                                    val goalWorkout = remember(liftGoal, trainingDay, weeklyPlan, trainingPrograms, libraryRecords,
+                                        lang, completedOccurrences, availableExerciseIds) {
+                                        liftGoal?.let { nextWorkout(trainingDay, it.exerciseId) }
+                                    }
+                                    if (goalWorkout != null) {
+                                        val date = shazmRelativeDate(goalWorkout.date, trainingDay, lang)
+                                        val title = goalWorkout.title
+                                        if (goalWorkout.occurrenceKey == upcoming?.occurrenceKey) Text(
+                                            lang.t("Мақсат жаттығуы осы жоспарда.", "Упражнение для цели есть в этой тренировке.",
+                                                "Your goal exercise is in this workout."),
+                                            color = Color(0xFFCCCCCC), style = MaterialTheme.typography.bodySmall)
+                                        else TextButton(onClick = { openShazmPlan(goalWorkout) },
+                                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                                            Text(lang.t("Мақсат жаттығуы · $title · $date", "Упражнение для цели · $title · $date",
+                                                "Goal exercise · $title · $date"))
+                                        }
+                                    }
+                                    val quickStart = workoutsWithWorkingSets == 0 && featuredToday == null
+                                    Button(onClick = {
+                                        when {
+                                            featuredToday != null -> startScheduled(featuredToday)
+                                            quickStart -> quickStartOpen = true
+                                            upcoming != null -> openShazmPlan(upcoming)
+                                            else -> openRoutines()
+                                        }
+                                    }, modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Leaf, contentColor = Ink)) {
+                                        Text(when {
+                                            featuredToday != null -> lang.t("Жоспар бойынша бастау", "Начать по плану", "Start planned workout")
+                                            quickStart -> lang.t("Жылдам бастау", "Быстрый старт", "Quick start")
+                                            upcoming != null -> lang.t("Жоспардан қарау", "Посмотреть в плане", "Open scheduled workout")
+                                            else -> lang.t("Жаттығуды бастау", "Начать тренировку", "Start workout")
+                                        })
+                                    }
+                                    if (upcoming != null || quickStart) TextButton(onClick = openRoutines, modifier = Modifier.fillMaxWidth(),
                                         colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
                                         Text(lang.t("Басқа жаттығуды таңдау", "Выбрать другую тренировку", "Choose another workout"))
                                     }
@@ -635,28 +743,20 @@ fun App(
                             if (shazm.enabled != false) item("shazm") {
                                 ShazmCard(lang, shazm.enabled, shazmDay,
                                     feedbackAvailable = shazmDay?.answers != null && workoutToday != null &&
-                                        workoutToday.finishedAt >= shazmDay.at,
-                                    onOpen = {
-                                        if (shazm.enabled == true || saveShazm(shazm.copy(enabled = true))) {
-                                            shazmPromptedDay = trainingDay
-                                            shazmOpen = true
-                                        }
-                                    },
+                                        !workoutToday.hasShazmResult && workoutToday.finishedAt >= shazmDay.at,
+                                    onOpen = ::openShazmAdvice,
                                     onFeedback = { feeling ->
                                         if (shazmDay != null) saveShazm(shazm.record(trainingDay, shazmDay.copy(feeling = feeling)))
                                     },
                                     animationVisible = screen == Screen.TRAIN && !shazmOpen && !drawer.isOpen &&
                                         profileMode == null && !weeklyPlanOpen && !trainingProgramsOpen &&
-                                        !backupOpen && dashboardDetail == null,
+                                        !backupOpen && !liftGoalOpen && !quickStartOpen && dashboardDetail == null,
                                     progressionWaitingToday = progressionWaitingToday,
                                     hasSavedProgression = pendingProgression != null,
                                 )
                             }
                             item("weekly-plan") { WeeklyPlanTile(lang, weeklyPlan, today, ::openWeek) }
-                            if (!programHasPriority) item("training-program") { programCard() }
-                            lastFinished?.let { w ->
-                                item { Cushion { Text(lang.t("Сақталды · ${w.sets.size} тәсіл", "Сохранено · ${w.sets.size} подходов", "Saved · ${w.sets.size} sets")) } }
-                            }
+                            item("training-program") { programCard() }
                             item { VolumeCard(lang, history, now(), onOpen = { dashboardDetail = DashboardDetail.VOLUME }) }
                             if (customChallenges.isNotEmpty()) item("home-custom-challenges") {
                                 HomeChallenges(lang, customChallenges, history, now(), onOpen = {
@@ -721,9 +821,8 @@ fun App(
                             }
                         }
                     }
-                    Screen.HISTORY -> HistoryPage(lang, history, log, now(), inventory, localUtcOffsetMillis) {
+                    Screen.HISTORY -> HistoryPage(lang, history, log, now(), inventory, localUtcOffsetMillis, ::rateShazm) {
                         history = log.history
-                        lastFinished = lastFinished?.let { recent -> history.firstOrNull { it.id == recent.id } }
                     }
                     Screen.CHALLENGE -> ChallengePage(lang, log, history, customChallenges, now) { goal ->
                         if (customChallenges.none { it.id == goal.id }) {
@@ -737,6 +836,10 @@ fun App(
                 }
             }
         }
+        }
+        if (liftGoalOpen) LiftGoalSheet(lang, liftGoal, inventory, { liftGoalOpen = false }, ::saveLiftGoal)
+        if (quickStartOpen) StarterWorkoutSheet(lang, inventory, liftGoal?.exerciseId, { quickStartOpen = false }) {
+            startPlan(it.lifts, it.title.text(lang))
         }
         if (shazmOpen && shazm.enabled == true) {
             val answers = shazmDay?.answers
@@ -806,7 +909,7 @@ fun App(
                     history = log.history
                     session = log.activeDraft
                     activeRest = null
-                    lastFinished = null
+                    lastFinishedId = null
                     error = false
                     closeShazm()
                     val imported = backup.data
@@ -814,6 +917,7 @@ fun App(
                     weeklyPlan = readWeeklyPlan(imported.weeklyPlan, libraryRecords)
                     trainingPrograms = readTrainingPrograms(imported.programs)
                     customChallenges = readCustomChallenges(imported.challenges)
+                    liftGoal = readLiftGoal(imported.liftGoal)
                     true
                 } catch (_: Exception) {
                     false
@@ -1254,9 +1358,10 @@ private fun ExercisePage(
 @Composable
 private fun HistoryPage(
     lang: Language, history: List<Workout>, log: WorkoutLog, now: Long, inventory: List<Exercise>,
-    utcOffsetMillis: (Long) -> Int, changed: () -> Unit,
+    utcOffsetMillis: (Long) -> Int, rateShazm: (Long, ShazmEffort) -> Boolean, changed: () -> Unit,
 ) {
     var editingId by remember { mutableStateOf<Long?>(null) }
+    var reviewId by remember { mutableStateOf<Long?>(null) }
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             PageHeading(
@@ -1293,10 +1398,19 @@ private fun HistoryPage(
                             "Rest: ${entry.restSeconds} s"), color = Muted, fontSize = 12.sp)
                     }
                 }
+                if (w.hasShazmResult) TextButton(onClick = { reviewId = w.id }) {
+                    Text(lang.t("Shazm кеңесінің нәтижесі", "Итог совета Shazm", "Shazm advice result"))
+                }
                 TextButton(onClick = { editingId = w.id }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(lang.t("Жаттығуды өңдеу", "Редактировать тренировку", "Edit workout"))
                 }
             }
+        }
+    }
+    history.firstOrNull { it.id == reviewId && it.hasShazmResult }?.let { workout ->
+        KushSheet("Shazm", { reviewId = null }) {
+            ShazmWorkoutResult(lang, workout, inventory) { rateShazm(workout.id, it) }
+            TextButton(onClick = { reviewId = null }) { Text(lang.t("Жабу", "Закрыть", "Close")) }
         }
     }
     history.firstOrNull { it.id == editingId }?.let { workout ->
