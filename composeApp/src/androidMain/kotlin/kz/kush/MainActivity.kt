@@ -65,6 +65,8 @@ class MainActivity : ComponentActivity() {
                 localUtcOffsetMillis = { java.util.TimeZone.getDefault().getOffset(it) },
                 initialChallenges = training.current.challenges,
                 onChallengesChanged = training::saveChallenges,
+                initialLiftGoal = training.current.liftGoal,
+                onLiftGoalChanged = training::saveLiftGoal,
             ) }
         }
     }

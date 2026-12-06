@@ -78,6 +78,7 @@ class PlannedShazmTest {
         assertEquals(base, start(deferred.record(tuesday, CheckIn(tuesday * DayMs, ready.copy(sleepHours = 4.5)))))
         val started = start(deferred.record(tuesday, CheckIn(tuesday * DayMs, ready)))
         assertEquals(listOf("11", "9"), started.exercises.single().rows.map { it.reps })
+        assertEquals(listOf(SetTarget(24.0, 11), SetTarget(24.0, 9)), started.exercises.single().rows.map { it.shazmTarget })
 
         var snapshot: String? = null
         fun log() = WorkoutLog(WorkoutSnapshotStorage({ snapshot }, { snapshot = it }, { null }))

@@ -2,8 +2,9 @@ package kz.kush
 
 internal const val MaxBackupBytes = 16 * 1024 * 1024
 private const val BackupMarker = "KUSH-BACKUP"
-private const val BackupVersion = "1"
-private const val StorageMarker = "KUSH-DATA1"
+private const val BackupVersion = "2"
+private const val LegacyStorageMarker = "KUSH-DATA1"
+private const val StorageMarker = "KUSH-DATA2"
 private const val LatestBackupDate = 253_402_300_799_999L
 
 internal data class TrainingData(
@@ -13,11 +14,12 @@ internal data class TrainingData(
     val weeklyPlan: String = "",
     val programs: String = "",
     val challenges: String = "",
+    val liftGoal: String = "",
 ) {
     fun hasContent(): Boolean = asSections().any { !it.isNullOrEmpty() } &&
         (WorkoutLog(this.asWorkoutStorage()).history.isNotEmpty() || readWorkoutDraft(draft) != null ||
             readLibrary(library).isNotEmpty() || weeklyPlan.isNotEmpty() || readTrainingPrograms(programs).programs.isNotEmpty() ||
-            readCustomChallenges(challenges).isNotEmpty())
+            readCustomChallenges(challenges).isNotEmpty() || readLiftGoal(liftGoal) != null)
 
     private fun asWorkoutStorage(): WorkoutStorage = object : WorkoutStorage {
         override fun load() = history
@@ -26,7 +28,7 @@ internal data class TrainingData(
 
     fun readHistory(): List<Workout> = WorkoutLog(asWorkoutStorage()).history
 
-    fun asSections(): List<String?> = listOf(history, draft, library, weeklyPlan, programs, challenges)
+    fun asSections(): List<String?> = listOf(history, draft, library, weeklyPlan, programs, challenges, liftGoal)
 }
 
 internal data class TrainingBackupCounts(
@@ -37,6 +39,7 @@ internal data class TrainingBackupCounts(
     val weeklyDays: Int,
     val programs: Int,
     val challenges: Int,
+    val hasLiftGoal: Boolean = false,
 )
 
 internal data class TrainingBackup(val createdAt: Long, val data: TrainingData, val counts: TrainingBackupCounts)
@@ -53,6 +56,7 @@ internal fun makeTrainingBackup(createdAt: Long, source: TrainingData): String {
         weeklyPlan = serializeWeeklyPlan(readWeeklyPlan(source.weeklyPlan, library)),
         programs = serializeTrainingPrograms(readTrainingPrograms(source.programs)),
         challenges = serializeCustomChallenges(readCustomChallenges(source.challenges)),
+        liftGoal = serializeLiftGoal(readLiftGoal(source.liftGoal)),
     )
     val raw = encodeSections("$BackupMarker|$BackupVersion|$createdAt", data)
     require(raw.encodeToByteArray().size <= MaxBackupBytes)
@@ -65,8 +69,12 @@ internal fun readTrainingBackup(raw: String): TrainingBackup {
     require(end in 1..160)
     val header = raw.substring(0, end).split('|')
     require(header.size >= 2 && header[0] == BackupMarker)
-    if (header[1] != BackupVersion) throw UnsupportedTrainingBackup()
-    require(header.size == 9)
+    val sectionCount = when (header[1]) {
+        "1" -> 6
+        BackupVersion -> 7
+        else -> throw UnsupportedTrainingBackup()
+    }
+    require(header.size == sectionCount + 3)
     val timestamp = header[2].toLong().also { require(it in 0..LatestBackupDate) }
     val data = decodeSections(raw, end + 1, header.drop(3))
     val workouts = data.readHistory()
@@ -79,9 +87,12 @@ internal fun readTrainingBackup(raw: String): TrainingBackup {
     require(serializeLibrary(library) == data.library && serializeWeeklyPlan(weekly) == data.weeklyPlan)
     require(data.programs.isEmpty() || serializeTrainingPrograms(programs) == data.programs)
     require(data.challenges.isEmpty() || serializeCustomChallenges(challenges) == data.challenges)
+    val goal = readLiftGoal(data.liftGoal)
+    require(serializeLiftGoal(goal) == data.liftGoal)
     return TrainingBackup(timestamp, data, TrainingBackupCounts(workouts.size, draft?.exercises?.size,
         library.count { it.kind == LibraryKind.EXERCISE }, library.count { it.kind == LibraryKind.ROUTINE },
-        weekly.assignments.size, programs.programs.size + library.count { it.kind == LibraryKind.PROGRAM }, challenges.size))
+        weekly.assignments.size, programs.programs.size + library.count { it.kind == LibraryKind.PROGRAM },
+        challenges.size, goal != null))
 }
 
 private fun encodeSections(header: String, data: TrainingData): String = buildString {
@@ -93,7 +104,7 @@ private fun encodeSections(header: String, data: TrainingData): String = buildSt
 }
 
 private fun decodeSections(raw: String, start: Int, fields: List<String>): TrainingData {
-    require(fields.size == 6)
+    require(fields.size in 6..7)
     var offset = start
     fun read(index: Int): String? {
         val count = fields[index].toInt()
@@ -104,7 +115,7 @@ private fun decodeSections(raw: String, start: Int, fields: List<String>): Train
         return value
     }
     val data = TrainingData(read(0), read(1), requireNotNull(read(2)), requireNotNull(read(3)),
-        requireNotNull(read(4)), requireNotNull(read(5)))
+        requireNotNull(read(4)), requireNotNull(read(5)), if (fields.size == 7) requireNotNull(read(6)) else "")
     require(offset == raw.length)
     return data
 }
@@ -119,7 +130,8 @@ internal class TrainingDataStorage(
         val end = stored.indexOf('\n')
         require(end in 1..160)
         val header = stored.substring(0, end).split('|')
-        require(header.first() == StorageMarker)
+        require(header.first() == StorageMarker && header.size == 8 ||
+            header.first() == LegacyStorageMarker && header.size == 7)
         decodeSections(stored, end + 1, header.drop(1))
     } ?: readOld()
         private set
@@ -134,6 +146,7 @@ internal class TrainingDataStorage(
     fun saveWeeklyPlan(value: String) = publish(current.copy(weeklyPlan = value))
     fun savePrograms(value: String) = publish(current.copy(programs = value))
     fun saveChallenges(value: String) = publish(current.copy(challenges = value))
+    fun saveLiftGoal(value: String) = publish(current.copy(liftGoal = value))
     fun restore(backup: TrainingBackup) = publish(backup.data)
 
     private fun publish(next: TrainingData) {

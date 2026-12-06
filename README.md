@@ -47,7 +47,7 @@ On Windows, use `.\gradlew.bat` with the same tasks. `installDebug` requires an 
 
 `testDebugUnitTest` runs the shared tests as Android JVM unit tests. `desktopTest` runs them on the Desktop JVM. The suite covers workout recovery, repeated completion, legacy data, progression, multi-week scheduling, and workout tools. [Shared tests](composeApp/src/commonTest/kotlin/kz/kush)
 
-- This checkout builds `0.2.12-preview` (version code 32) to `composeApp/build/outputs/apk/debug/composeApp-debug.apk`. Android 8.0 (API 26) or later is required. [Closed beta builds and installation](docs/closed-beta-builds.md)
+- This checkout builds `0.2.13-preview` (version code 33) to `composeApp/build/outputs/apk/debug/composeApp-debug.apk`. Android 8.0 (API 26) or later is required. [Closed beta builds and installation](docs/closed-beta-builds.md)
 - Preview uses the application ID `kz.kush.preview`. Keep an existing Preview installation in place to preserve its app data. Android requires its original signing key for an in-place upgrade. Ordinary Kush uses its own application ID, `kz.kush`.
 - The default debug signing key is for local testing. A store release requires a separate signing key.
 

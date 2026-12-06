@@ -58,5 +58,7 @@ fun MainViewController(documents: IosBackupDocuments) = ComposeUIViewController 
         },
         initialChallenges = training.current.challenges,
         onChallengesChanged = training::saveChallenges,
+        initialLiftGoal = training.current.liftGoal,
+        onLiftGoalChanged = training::saveLiftGoal,
     ) }
 }

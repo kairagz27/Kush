@@ -411,7 +411,7 @@ private fun ShazmProgressionRows(lang: Language, progression: PlannedShazmProgre
     }
 }
 
-private fun shazmRelativeDate(date: Long, today: Long, lang: Language) = when (date) {
+internal fun shazmRelativeDate(date: Long, today: Long, lang: Language) = when (date) {
     today -> lang.t("бүгін", "сегодня", "today")
     today + 1 -> lang.t("ертең", "завтра", "tomorrow")
     else -> trainingDateIso(date)

@@ -165,13 +165,14 @@ enum class SetType { WORKING, WARMUP, DROP }
 
 data class LiftSet(
     val exerciseId: String, val weightKg: Double, val reps: Int,
-    val type: SetType = SetType.WORKING, val rir: Int? = null,
+    val type: SetType = SetType.WORKING, val rir: Int? = null, val shazmTarget: SetTarget? = null,
 ) {
     init {
         require(exerciseId.matches(Regex("[a-z0-9-]+")))
         require(weightKg.isFinite() && weightKg >= 0)
         require(reps > 0)
         require(rir == null || rir in 0..99)
+        require(shazmTarget == null || type == SetType.WORKING)
     }
 
     internal val trainingVolumeKg: Double get() = if (type == SetType.WARMUP) 0.0 else weightKg * reps
@@ -182,7 +183,11 @@ data class Workout internal constructor(
     internal val title: String?, internal val exerciseDetails: Map<String, WorkoutExerciseDetail>,
     internal val programOccurrenceKey: String? = null,
     internal val plannedWorkingSets: Map<String, Int> = emptyMap(),
+    internal val skippedShazmSets: Int = 0,
+    internal val shazmEffort: ShazmEffort? = null,
 ) {
+    internal val hasShazmResult get() = skippedShazmSets > 0 || sets.any { it.shazmTarget != null }
+
     constructor(id: Long, finishedAt: Long, sets: List<LiftSet>) : this(id, finishedAt, sets, null, emptyMap())
 }
 
@@ -220,7 +225,8 @@ class WorkoutLog(private val storage: WorkoutStorage) {
         val sets = draft.completedSets
         if (sets.isEmpty()) return null
         val save = draftStorage?.let { it::saveCompletedDraft } ?: storage::save
-        val workout = finish(sets, now, draft.title, draft.exerciseDetails, draft.programOccurrenceKey, draft.plannedWorkingSets, save)
+        val workout = finish(sets, now, draft.title, draft.exerciseDetails, draft.programOccurrenceKey,
+            draft.plannedWorkingSets, draft.skippedShazmSets, save)
         activeDraft = null
         return workout
     }
@@ -228,11 +234,12 @@ class WorkoutLog(private val storage: WorkoutStorage) {
     fun lastSets(exerciseId: String): List<LiftSet> =
         workouts.firstOrNull { workout -> workout.sets.any { it.exerciseId == exerciseId && it.type == SetType.WORKING } }
             ?.sets.orEmpty().filter { it.exerciseId == exerciseId && it.type == SetType.WORKING }
+            .map { if (it.shazmTarget == null) it else it.copy(shazmTarget = null) }
 
     fun finish(sets: List<LiftSet>, now: Long): Workout = finish(sets, now, null, emptyMap())
 
     internal fun finish(sets: List<LiftSet>, now: Long, title: String?, details: Map<String, WorkoutExerciseDetail>): Workout =
-        finish(sets, now, title, details, null, emptyMap(), storage::save)
+        finish(sets, now, title, details, null, emptyMap(), 0, storage::save)
 
     internal fun updateWorkout(id: Long, title: String?, finishedAt: Long, sets: List<LiftSet>): Workout? {
         val original = workouts.firstOrNull { it.id == id } ?: return null
@@ -244,12 +251,22 @@ class WorkoutLog(private val storage: WorkoutStorage) {
             title = title?.trim()?.takeIf(String::isNotEmpty),
             sets = sets.toList(),
             exerciseDetails = original.exerciseDetails.filterKeys { it in exerciseIds },
+            shazmEffort = original.shazmEffort.takeIf { sets.any { lift -> lift.shazmTarget != null } },
         )
         if (updated != original) {
             val next = workouts.map { if (it.id == id) updated else it }
             saveHistory(next, published.lastId, storage::save)
         }
         return updated
+    }
+
+    internal fun rateShazm(id: Long, effort: ShazmEffort): Boolean {
+        val workout = workouts.firstOrNull { it.id == id && it.sets.any { set -> set.shazmTarget != null } }
+            ?: return false
+        if (workout.shazmEffort == effort) return true
+        val next = workouts.map { if (it.id == id) it.copy(shazmEffort = effort) else it }
+        saveHistory(next, published.lastId, storage::save)
+        return true
     }
 
     internal fun deleteWorkout(id: Long): Boolean {
@@ -261,7 +278,8 @@ class WorkoutLog(private val storage: WorkoutStorage) {
 
     private fun finish(
         sets: List<LiftSet>, now: Long, title: String?, details: Map<String, WorkoutExerciseDetail>,
-        programOccurrenceKey: String?, plannedWorkingSets: Map<String, Int>, save: (String) -> Unit,
+        programOccurrenceKey: String?, plannedWorkingSets: Map<String, Int>, skippedShazmSets: Int,
+        save: (String) -> Unit,
     ): Workout {
         require(now >= 0)
         require(sets.isNotEmpty())
@@ -269,7 +287,7 @@ class WorkoutLog(private val storage: WorkoutStorage) {
         val ids = sets.map { it.exerciseId }.toSet()
         require(details.keys.all(ids::contains))
         val workout = Workout(published.lastId + 1L, now, sets.toList(), title?.take(100), details.toMap(),
-            programOccurrenceKey, plannedWorkingSets)
+            programOccurrenceKey, plannedWorkingSets, skippedShazmSets)
         saveHistory(workouts + workout, workout.id, save)
         return workout.copy(sets = workout.sets.toList())
     }
@@ -292,10 +310,12 @@ class WorkoutLog(private val storage: WorkoutStorage) {
 
     private fun encode(items: List<Workout>, lastId: Long): String {
         val keepLastId = lastId > (items.maxOfOrNull { it.id } ?: 0L)
-        val counted = keepLastId || items.any { it.plannedWorkingSets.isNotEmpty() }
+        val tracked = items.any { it.hasShazmResult }
+        val counted = tracked || keepLastId || items.any { it.plannedWorkingSets.isNotEmpty() }
         val typed = counted || items.any { workout -> workout.programOccurrenceKey != null ||
             workout.sets.any { it.type != SetType.WORKING || it.rir != null } }
         val version = when {
+            tracked -> "KUSH6|$lastId"
             keepLastId -> "KUSH5|$lastId"
             counted -> "KUSH4"
             typed -> "KUSH3"
@@ -304,7 +324,8 @@ class WorkoutLog(private val storage: WorkoutStorage) {
         return items.joinToString("\n", prefix = "$version\n") { workout ->
             val sets = workout.sets.joinToString(";") { set ->
                 val base = "${set.exerciseId},${set.weightKg},${set.reps}"
-                if (typed) "$base,${set.type.name},${set.rir?.toString().orEmpty()}" else base
+                val typedSet = if (typed) "$base,${set.type.name},${set.rir?.toString().orEmpty()}" else base
+                if (tracked) "$typedSet,${set.shazmTarget?.weightKg ?: ""},${set.shazmTarget?.reps ?: ""}" else typedSet
             }
             val details = workout.exerciseDetails.entries.joinToString(";") { (id, info) ->
                 "$id,${info.restSeconds},${encodeWorkoutText(info.note)}"
@@ -312,7 +333,8 @@ class WorkoutLog(private val storage: WorkoutStorage) {
             val base = "${workout.id}|${workout.finishedAt}|$sets|${encodeWorkoutText(workout.title.orEmpty())}|$details"
             val occurrence = if (typed) "|${encodeWorkoutText(workout.programOccurrenceKey.orEmpty())}" else ""
             val counts = if (counted) workout.plannedWorkingSets.entries.joinToString(";", prefix = "|") { (id, count) -> "$id,$count" } else ""
-            "$base$occurrence$counts"
+            val review = if (tracked) "|${workout.skippedShazmSets},${workout.shazmEffort?.name.orEmpty()}" else ""
+            "$base$occurrence$counts$review"
         }
     }
 
@@ -325,9 +347,11 @@ class WorkoutLog(private val storage: WorkoutStorage) {
             "KUSH2" -> 5
             "KUSH3" -> 6
             "KUSH4", "KUSH5" -> 7
+            "KUSH6" -> 8
             else -> throw IllegalArgumentException("Unrecognized workout data format")
         }
-        val lastId = if (header.first() == "KUSH5") {
+        val tracked = header.first() == "KUSH6"
+        val lastId = if (tracked || header.first() == "KUSH5") {
             require(header.size == 2)
             header[1].toLong().also { require(it > 0L) }
         } else {
@@ -344,10 +368,11 @@ class WorkoutLog(private val storage: WorkoutStorage) {
             require(id > 0 && time >= 0 && seen.add(id))
             val sets = fields[2].split(';').map { item ->
                 val set = item.split(',')
-                require(set.size == if (typed) 5 else 3)
+                require(set.size == if (tracked) 7 else if (typed) 5 else 3)
                 val type = if (typed) SetType.valueOf(set[3]) else SetType.WORKING
                 val rir = if (typed) set[4].takeIf(String::isNotEmpty)?.toInt() else null
-                LiftSet(set[0], set[1].toDouble(), set[2].toInt(), type, rir)
+                val target = if (tracked) readStoredSetTarget(set[5], set[6]) else null
+                LiftSet(set[0], set[1].toDouble(), set[2].toInt(), type, rir, target)
             }
             if (fieldCount == 3) Workout(id, time, sets) else {
                 val details = fields[4].split(';').filter { it.isNotEmpty() }.associate { entry ->
@@ -356,12 +381,17 @@ class WorkoutLog(private val storage: WorkoutStorage) {
                     p[0] to WorkoutExerciseDetail(decodeWorkoutText(p[2]), p[1].toInt())
                 }
                 val occurrence = if (typed) decodeWorkoutText(fields[5]).ifEmpty { null } else null
-                val plannedSets = if (fieldCount == 7) fields[6].split(';').filter(String::isNotEmpty).associate { entry ->
+                val plannedSets = if (fieldCount >= 7) fields[6].split(';').filter(String::isNotEmpty).associate { entry ->
                     val parts = entry.split(',')
                     require(parts.size == 2 && parts[0].matches(Regex("[a-z0-9-]+")))
                     parts[0] to parts[1].toInt().also { require(it > 0) }
                 } else emptyMap()
-                Workout(id, time, sets, decodeWorkoutText(fields[3]).ifBlank { null }, details, occurrence, plannedSets)
+                val review = if (tracked) fields[7].split(',').also { require(it.size == 2) } else null
+                val skipped = review?.first()?.toInt()?.also { require(it >= 0) } ?: 0
+                val effort = review?.get(1)?.takeIf(String::isNotEmpty)?.let(ShazmEffort::valueOf)
+                require(effort == null || sets.any { it.shazmTarget != null })
+                Workout(id, time, sets, decodeWorkoutText(fields[3]).ifBlank { null }, details,
+                    occurrence, plannedSets, skipped, effort)
             }
         }.sortedWith(compareByDescending<Workout> { it.finishedAt }.thenByDescending { it.id })
         val highestId = decoded.maxOfOrNull { it.id } ?: 0L

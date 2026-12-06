@@ -2,14 +2,14 @@ package kz.kush
 
 internal data class DraftSet(
     val key: Int, val weight: String, val reps: String, val checked: Boolean = false,
-    val type: SetType = SetType.WORKING, val rir: Int? = null,
+    val type: SetType = SetType.WORKING, val rir: Int? = null, val shazmTarget: SetTarget? = null,
 ) {
     init { require(rir == null || rir in 0..99) }
 
     fun validLift(exerciseId: String): LiftSet? {
         val kg = readWorkoutWeight(weight) ?: return null
         val count = readWorkoutReps(reps) ?: return null
-        return LiftSet(exerciseId, kg, count, type, rir)
+        return LiftSet(exerciseId, kg, count, type, rir, shazmTarget.takeIf { type == SetType.WORKING })
     }
 }
 
@@ -34,7 +34,7 @@ internal data class DraftExercise(
     fun add(afterKey: Int? = null): DraftExercise {
         val index = if (afterKey == null) rows.lastIndex else rows.indexOfFirst { it.key == afterKey }
         val origin = rows.getOrNull(index)
-        val new = if (afterKey != null && origin != null) origin.copy(key = nextKey, checked = false)
+        val new = if (afterKey != null && origin != null) origin.copy(key = nextKey, checked = false, shazmTarget = null)
             else DraftSet(nextKey, origin?.weight ?: "", origin?.reps ?: targetReps?.first?.toString().orEmpty())
         return copy(rows = rows.toMutableList().apply { add(index + 1, new) }, nextKey = nextKey + 1)
     }
@@ -54,6 +54,11 @@ internal data class WorkoutDraft(
     val plannedWorkingSets: Map<String, Int> get() = exercises.mapNotNull { movement ->
         movement.rows.count { it.type == SetType.WORKING }.takeIf { it > 0 }?.let { movement.exercise.id to it }
     }.toMap()
+
+    val skippedShazmSets: Int get() = exercises.sumOf { movement ->
+        movement.rows.count { it.type == SetType.WORKING && it.shazmTarget != null &&
+            (!it.checked || it.validLift(movement.exercise.id) == null) }
+    }
 
     fun add(item: DraftExercise): WorkoutDraft = if (exercises.any { it.exercise.id == item.exercise.id }) this else copy(exercises = exercises + item)
     fun update(item: DraftExercise): WorkoutDraft =

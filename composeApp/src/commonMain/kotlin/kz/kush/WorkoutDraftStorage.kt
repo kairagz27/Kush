@@ -7,15 +7,21 @@ internal interface ActiveWorkoutStorage : WorkoutStorage {
 }
 
 private const val firstDraftVersion = "KUSH-D1"
-private const val currentDraftVersion = "KUSH-D2"
+private const val typedDraftVersion = "KUSH-D2"
+private const val shazmDraftVersion = "KUSH-D3"
 
 internal fun serializeWorkoutDraft(draft: WorkoutDraft): String = buildString {
-    val extended = draft.programOccurrenceKey != null || draft.exercises.any { movement ->
+    val tracked = draft.exercises.any { movement -> movement.rows.any { it.shazmTarget != null } }
+    val extended = tracked || draft.programOccurrenceKey != null || draft.exercises.any { movement ->
         movement.supersetGroup != null || movement.hasProgramPrescription ||
             movement.previous.any { it.type != SetType.WORKING || it.rir != null } ||
             movement.rows.any { it.type != SetType.WORKING || it.rir != null }
     }
-    appendLine(if (extended) currentDraftVersion else firstDraftVersion)
+    appendLine(when {
+        tracked -> shazmDraftVersion
+        extended -> typedDraftVersion
+        else -> firstDraftVersion
+    })
     append(draft.title?.let(::encodeWorkoutText) ?: "-")
     if (extended) append('\n').append(draft.programOccurrenceKey?.let(::encodeWorkoutText) ?: "-")
     for (movement in draft.exercises) {
@@ -28,7 +34,8 @@ internal fun serializeWorkoutDraft(draft: WorkoutDraft): String = buildString {
         }
         val rows = movement.rows.joinToString(";") { row ->
             val base = "${row.key},${encodeWorkoutText(row.weight)},${encodeWorkoutText(row.reps)},${row.checked}"
-            if (extended) "$base,${row.type.name},${row.rir?.toString().orEmpty()}" else base
+            val typed = if (extended) "$base,${row.type.name},${row.rir?.toString().orEmpty()}" else base
+            if (tracked) "$typed,${row.shazmTarget?.weightKg ?: ""},${row.shazmTarget?.reps ?: ""}" else typed
         }
         append('\n')
         append(listOf(exercise.id, encodeWorkoutText(exercise.kk), encodeWorkoutText(exercise.ru),
@@ -44,17 +51,18 @@ internal fun readWorkoutDraft(value: String?): WorkoutDraft? {
     if (value.isNullOrEmpty()) return null
     return runCatching {
         val lines = value.split('\n')
-        val extended = lines[0] == currentDraftVersion
+        val tracked = lines[0] == shazmDraftVersion
+        val extended = tracked || lines[0] == typedDraftVersion
         require((extended || lines[0] == firstDraftVersion) && lines.size >= if (extended) 3 else 2)
         val title = lines[1].takeUnless { it == "-" }?.let(::decodeWorkoutText)
         val occurrence = if (extended) lines[2].takeUnless { it == "-" }?.let(::decodeWorkoutText) else null
-        val movements = lines.drop(if (extended) 3 else 2).map { readDraftExercise(it, extended) }
+        val movements = lines.drop(if (extended) 3 else 2).map { readDraftExercise(it, extended, tracked) }
         require(movements.distinctBy { it.exercise.id }.size == movements.size)
         WorkoutDraft(title, movements, occurrence)
     }.getOrNull()
 }
 
-private fun readDraftExercise(value: String, extended: Boolean): DraftExercise {
+private fun readDraftExercise(value: String, extended: Boolean, tracked: Boolean): DraftExercise {
     val fields = value.split('|')
     require(fields.size == if (extended) 15 else 13)
     val id = fields[0]
@@ -83,10 +91,12 @@ private fun readDraftExercise(value: String, extended: Boolean): DraftExercise {
     }
     val rows = fields[12].split(';').filter(String::isNotEmpty).map { entry ->
         val parts = entry.split(',')
-        require(parts.size == if (extended) 6 else 4)
+        require(parts.size == if (tracked) 8 else if (extended) 6 else 4)
         val type = if (extended) SetType.valueOf(parts[4]) else SetType.WORKING
         val rir = if (extended) parts[5].takeIf(String::isNotEmpty)?.toInt() else null
-        DraftSet(parts[0].toInt(), decodeWorkoutText(parts[1]), decodeWorkoutText(parts[2]), parts[3].toBooleanStrict(), type, rir)
+        val target = if (tracked) readStoredSetTarget(parts[6], parts[7]) else null
+        DraftSet(parts[0].toInt(), decodeWorkoutText(parts[1]), decodeWorkoutText(parts[2]),
+            parts[3].toBooleanStrict(), type, rir, target)
     }
     require(nextKey > 0 && rows.all { it.key in 1 until nextKey } && rows.distinctBy { it.key }.size == rows.size)
     val group = if (extended) fields[13].takeIf(String::isNotEmpty)?.toInt() else null
