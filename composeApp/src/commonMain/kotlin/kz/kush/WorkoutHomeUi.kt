@@ -150,10 +150,12 @@ internal fun LiftGoalSheet(
 
 @Composable
 internal fun StarterWorkoutSheet(
-    lang: Language, inventory: List<Exercise>, close: () -> Unit, start: (PresetDay) -> Boolean,
+    lang: Language, inventory: List<Exercise>, goalExerciseId: String?, close: () -> Unit, start: (PresetDay) -> Boolean,
 ) {
     val days = presetPrograms.mapNotNull { it.days.firstOrNull() }
-    var selected by remember { mutableStateOf(days.first()) }
+    var selected by remember(goalExerciseId) {
+        mutableStateOf(days.firstOrNull { day -> day.lifts.any { it.exerciseId == goalExerciseId } } ?: days.first())
+    }
     var failed by remember { mutableStateOf(false) }
     KushSheet(lang.t("Жылдам бастау", "Быстрый старт", "Quick start"), close) {
         Text(lang.t("Бүгінге дайын жаттығуды таңдап, бірінші жұмыс тәсілін белгіле.",

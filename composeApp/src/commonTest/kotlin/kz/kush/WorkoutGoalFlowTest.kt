@@ -23,6 +23,25 @@ class WorkoutGoalFlowTest {
         assertNull(readLiftGoal("bench|nan|5"))
     }
 
+    @Test fun aGoalPointsToItsOwnNextPlannedWorkout() {
+        val monday = 4L
+        val plan = WeeklyPlan(mapOf(
+            PlanWeekday.MON to PlanRoutineRef.Preset(PresetTitleRef("full-body", "a")),
+            PlanWeekday.WED to PlanRoutineRef.Preset(PresetTitleRef("upper-lower", "upper-a")),
+        ))
+        val mondayWorkout = assertNotNull(nextPlannedWorkout(monday, plan, TrainingPrograms(), emptyList(),
+            Language.EN, emptySet()))
+        assertEquals(monday, mondayWorkout.date)
+        val withBench = assertNotNull(nextPlannedWorkout(monday, plan, TrainingPrograms(), emptyList(),
+            Language.EN, emptySet(), exerciseId = "bench"))
+        assertEquals(monday + 2, withBench.date)
+        val followingBench = nextPlannedWorkout(monday, plan, TrainingPrograms(), emptyList(), Language.EN,
+            setOf(withBench.occurrenceKey), exerciseId = "bench")
+        assertEquals(monday + 9, followingBench?.date)
+        assertNull(nextPlannedWorkout(monday, plan, TrainingPrograms(), emptyList(), Language.EN,
+            emptySet(), exerciseId = "not-scheduled"))
+    }
+
     @Test fun acceptedShazmTargetAndActualCanDifferAndSurviveRestartAndEdit() {
         val exercise = exercises.first { it.id == "bench" }
         val base = WorkoutDraft(exercises = listOf(DraftExercise(exercise, rows = listOf(
