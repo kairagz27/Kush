@@ -7,13 +7,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,7 +41,7 @@ internal fun LiftGoalOnHome(
     val secondary = Color(0xFFCCCCCC)
     if (goal == null) {
         TextButton(onClick = onEdit, modifier = Modifier.testTag("lift-goal-edit"),
-            colors = TextButtonDefaults.textButtonColors(contentColor = Color.White)) {
+            colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
             Text(lang.t("Күш мақсатын қою", "Поставить силовую цель", "Set a strength goal"))
         }
         return
@@ -53,7 +53,7 @@ internal fun LiftGoalOnHome(
                 color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
         TextButton(onClick = onEdit, modifier = Modifier.testTag("lift-goal-edit"),
-            colors = TextButtonDefaults.textButtonColors(contentColor = Color.White)) {
+            colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
             Text(lang.t("Өзгерту", "Изменить", "Edit"))
         }
     }
